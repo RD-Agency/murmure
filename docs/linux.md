@@ -100,6 +100,11 @@ L'accord pour le clavier est mémorisé jusqu'à ce que vous le révoquiez.
 Le collage essaie, dans l'ordre : le portail, puis `ydotool` si son démon tourne, puis `wtype`. Si rien
 ne fonctionne, le texte est copié et une notification vous invite à le coller avec Ctrl+V.
 
+Certaines applications KDE (KMail, KWrite) ne reçoivent pas le collage envoyé par le portail, alors que
+celui-ci répond sans erreur. Dans ce cas, installez `ydotool` (section suivante) puis choisissez
+« ydotool » dans Réglages › Insertion du texte › Outil de collage : Murmure colle alors toujours par
+`ydotool`. Le réglage indique si `ydotool` est prêt, et sinon pourquoi.
+
 Sous Wayland, Échap n'annule pas une dictée : Murmure ne capte pas le clavier en dehors du raccourci.
 
 ### Sans portail des raccourcis
@@ -126,6 +131,11 @@ printf '[Unit]\nDescription=ydotoold\n[Service]\nExecStart=/usr/bin/ydotoold\nRe
   > ~/.config/systemd/user/ydotool.service
 systemctl --user daemon-reload && systemctl --user enable --now ydotool
 ```
+
+Avec un démon système (`/run/ydotoold/socket`), donnez le socket à votre compte :
+`ydotoold --socket-path=/run/ydotoold/socket --socket-own=$(id -u):$(id -g)`. Murmure cherche le socket
+dans `YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket`, `/run/ydotoold/socket` puis
+`/tmp/.ydotool_socket`, et le transmet à `ydotool`.
 
 Autre solution : choisir la session « Plasma (X11) » à l'écran de connexion, quand elle existe
 (openSUSE Leap 16 et Tumbleweed : `sudo zypper install -y plasma6-session-x11`).
