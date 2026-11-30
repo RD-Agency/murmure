@@ -247,7 +247,7 @@ async fn stage(app: &AppHandle, update: Update) {
         return;
     }
     let _guard = InstallGuard(&state.installing);
-    log::info!("mise à jour {} trouvée, téléchargement silencieux", update.version);
+    log::info!("mise à jour {} trouvée, téléchargement silencieux : {}", update.version, update.download_url);
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(b) => b,
         Err(e) => {
@@ -341,6 +341,7 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     };
 
     crate::tray::set_update_installing(app, true);
+    log::info!("téléchargement de la mise à jour {} : {}", update.version, update.download_url);
     let progress_app = app.clone();
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now() - Duration::from_secs(1);

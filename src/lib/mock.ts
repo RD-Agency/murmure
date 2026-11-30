@@ -56,6 +56,7 @@ const DEFAULT_SETTINGS: Settings = {
   paste_mode: "paste",
   restore_clipboard: true,
   wayland_paste_keys: "ctrl_v",
+  wayland_paste_backend: "auto",
   submit_word_enabled: false,
   submit_words: ["terminé", "envoyer"],
   sounds: true,
@@ -722,6 +723,8 @@ let wayland: WaylandStatus = {
   keyboard: "inactive",
   keyboard_error: null,
   paste_fallback: null,
+  ydotool: "no_daemon",
+  ydotool_socket: null,
 };
 
 async function waylandAuthorize(): Promise<WaylandStatus> {

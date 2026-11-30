@@ -26,6 +26,8 @@ use tauri::{AppHandle, Emitter, Manager};
 const MIN_RECORDING: Duration = Duration::from_millis(250);
 /// Durée d'affichage d'une erreur avant retour à « idle ».
 const ERROR_DISPLAY: Duration = Duration::from_millis(2500);
+/// Transcription vide : affiché dans la pastille.
+const NOTHING_HEARD_MSG: &str = "Rien entendu — vérifiez le micro (Réglages › Microphone)";
 /// Intervalle minimal entre deux événements `audio-level` (~30 Hz).
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
 /// En dessous de ce RMS (et de ce pic), l'enregistrement est considéré comme du silence.
@@ -412,7 +414,11 @@ fn stop(app: &AppHandle) {
         || samples.len() < SAMPLE_RATE * MIN_RECORDING.as_millis() as usize / 1000
         || silent
     {
-        log::debug!("enregistrement trop court ou silencieux : abandon");
+        let (rms, peak) = level_summary(&samples);
+        log::info!(
+            "enregistrement trop court ou silencieux, abandon ({:.1} s, niveau moyen {rms:.4}, crête {peak:.3})",
+            duration.as_secs_f64()
+        );
         finish_idle(app, generation, None);
         return;
     }
@@ -527,9 +533,17 @@ async fn transcribe_and_deliver(
     };
     let (text, submit) = (processed.text.clone(), processed.submit);
     if text.is_empty() && !submit {
-        finish_idle(&app, generation, None);
+        // Transcription vide (micro sur une mauvaise source, bascule Bluetooth, bruit seul) :
+        // on le dit, sinon l'utilisateur croit que Murmure est lent ou bloqué.
+        let (rms, peak) = level_summary(&samples);
+        log::info!(
+            "transcription vide, rien à coller ({:.1} s d'audio, niveau moyen {rms:.4}, crête {peak:.3})",
+            duration_ms as f64 / 1000.0
+        );
+        fail(&app, NOTHING_HEARD_MSG);
         return;
     }
+    crate::inject::remember_last(&text);
 
     // Dictaphone ouvert : le texte va dans la fenêtre (inséré au curseur), pas dans l'application.
     if crate::dictaphone::is_active(&app) && !text.is_empty() {
@@ -632,9 +646,10 @@ pub fn clean_text(raw: &str) -> String {
     raw.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn is_silent(samples: &[f32]) -> bool {
+/// Niveau moyen (RMS) et crête de l'enregistrement.
+fn level_summary(samples: &[f32]) -> (f32, f32) {
     if samples.is_empty() {
-        return true;
+        return (0.0, 0.0);
     }
     let mut peak = 0f32;
     let mut sum = 0f64;
@@ -642,7 +657,14 @@ fn is_silent(samples: &[f32]) -> bool {
         peak = peak.max(s.abs());
         sum += f64::from(s) * f64::from(s);
     }
-    let rms = (sum / samples.len() as f64).sqrt() as f32;
+    ((sum / samples.len() as f64).sqrt() as f32, peak)
+}
+
+fn is_silent(samples: &[f32]) -> bool {
+    if samples.is_empty() {
+        return true;
+    }
+    let (rms, peak) = level_summary(samples);
     rms < SILENCE_RMS && peak < SILENCE_PEAK
 }
 

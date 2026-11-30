@@ -33,11 +33,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Démarrer la dictée", true, None::<&str>)?;
     let dictaphone = MenuItem::with_id(app, "dictaphone", "Dictaphone…", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Ouvrir Murmure", true, None::<&str>)?;
+    let copy_last = MenuItem::with_id(app, "copy_last", "Copier la dernière dictée", true, None::<&str>)?;
     let history = MenuItem::with_id(app, "history", "Historique", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Réglages", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter Murmure", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &dictaphone, &open, &history, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &dictaphone, &copy_last, &open, &history, &settings, &sep, &quit])?;
 
     let mut builder = tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -51,6 +52,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     log::warn!("ouverture du dictaphone : {e}");
                 }
             }
+            "copy_last" => match crate::inject::copy_last() {
+                Ok(true) => log::info!("dernière dictée copiée dans le presse-papiers"),
+                Ok(false) => log::info!("copier la dernière dictée : aucune dictée depuis le lancement"),
+                Err(e) => log::warn!("copier la dernière dictée : {e}"),
+            },
             "open" => show_main(app, None),
             "history" => show_main(app, Some("history")),
             "settings" => show_main(app, Some("settings")),
