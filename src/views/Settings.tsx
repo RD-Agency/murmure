@@ -28,7 +28,7 @@ import { UpdateRow } from "../components/UpdateBanner";
 import { useWayland, WaylandPanel } from "../components/WaylandPanel";
 import { api, errorMessage } from "../lib/api";
 import { LANGUAGES } from "../lib/format";
-import type { AudioDevice, HotkeyMode, Platform, WaylandPasteKeys } from "../lib/types";
+import type { AudioDevice, HotkeyMode, Platform, WaylandPasteBackend, WaylandPasteKeys } from "../lib/types";
 import { useApp } from "../store";
 
 const MODES: { value: HotkeyMode; title: string; text: string; recommended?: boolean }[] = [
@@ -313,6 +313,25 @@ export function Settings() {
               </Row>
               {wayland && settings.paste_mode === "paste" && (
                 <Row
+                  label="Outil de collage (Wayland)"
+                  htmlFor="wayland-backend"
+                  description={backendHint(settings.wayland_paste_backend, wayland.ydotool, wayland.ydotool_socket)}
+                >
+                  <Select
+                    id="wayland-backend"
+                    value={settings.wayland_paste_backend}
+                    onChange={(e) => update({ wayland_paste_backend: e.target.value as WaylandPasteBackend })}
+                    className="w-[210px]"
+                  >
+                    <option value="auto">Automatique (par défaut)</option>
+                    <option value="portal">Portail du bureau</option>
+                    <option value="ydotool">ydotool</option>
+                    <option value="wtype">wtype</option>
+                  </Select>
+                </Row>
+              )}
+              {wayland && settings.paste_mode === "paste" && settings.wayland_paste_backend !== "ydotool" && settings.wayland_paste_backend !== "wtype" && (
+                <Row
                   label="Méthode de collage (Wayland)"
                   htmlFor="wayland-paste"
                   description="Si le texte n'arrive pas dans une application (KMail, KWrite…), essayez une autre méthode. La saisie directe tape le texte sans passer par le presse-papiers."
@@ -476,4 +495,26 @@ function ConfigTransferRow() {
       )}
     </div>
   );
+}
+
+/** Explication sous « Outil de collage » : ce que fait le choix, et pourquoi ydotool n'est pas prêt. */
+function backendHint(backend: WaylandPasteBackend, ydotool: string, socket: string | null): string {
+  const ydo: Record<string, string> = {
+    ready: `ydotool est prêt${socket ? ` (${socket})` : ""}.`,
+    not_installed: "ydotool n'est pas installé (paquet ydotool).",
+    no_daemon:
+      "ydotool est installé mais son service ne tourne pas : sudo systemctl enable --now ydotoold. Murmure cherche le socket dans YDOTOOL_SOCKET, $XDG_RUNTIME_DIR/.ydotool_socket, /run/ydotoold/socket et /tmp/.ydotool_socket.",
+    denied: `Le service ydotoold refuse l'accès à Murmure${socket ? ` (${socket})` : ""} : lancez-le avec --socket-own=$(id -u):$(id -g), ou en service utilisateur.`,
+  };
+  const state = ydo[ydotool] ?? "";
+  switch (backend) {
+    case "ydotool":
+      return `Colle avec ydotool, même quand le portail est disponible. Utile si le texte n'arrive pas dans KMail ou KWrite. ${ydotool === "ready" ? state : `${state} En attendant, l'ordre automatique est utilisé.`}`;
+    case "wtype":
+      return "Colle avec wtype (bureaux wlroots : Sway, Hyprland…). KDE le refuse.";
+    case "portal":
+      return "Colle uniquement par le portail du bureau (autorisation demandée une fois).";
+    default:
+      return `Portail du bureau, puis ydotool, puis wtype. Si le texte n'arrive pas dans une application (KMail, KWrite…), choisissez ydotool. ${state}`;
+  }
 }

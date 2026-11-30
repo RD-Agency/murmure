@@ -5,6 +5,7 @@ export type EngineKind = "local" | "remote";
 export type HotkeyMode = "hybrid" | "hold" | "toggle";
 export type PasteMode = "paste" | "clipboard";
 export type WaylandPasteKeys = "ctrl_v" | "ctrl_v_keycode" | "shift_insert" | "type_text";
+export type WaylandPasteBackend = "auto" | "portal" | "ydotool" | "wtype";
 export type Platform = "macos" | "linux" | "windows";
 export type View = "home" | "history" | "settings";
 
@@ -37,6 +38,8 @@ export interface Settings {
   restore_clipboard: boolean;
   /** Linux Wayland : touches envoyées par le portail pour coller. */
   wayland_paste_keys: WaylandPasteKeys;
+  /** Linux Wayland : outil de collage (automatique, portail, ydotool, wtype). */
+  wayland_paste_backend: WaylandPasteBackend;
   /** Mot de validation : retiré en fin de dictée, puis Entrée après le collage */
   submit_word_enabled: boolean;
   submit_words: string[];
@@ -216,6 +219,10 @@ export interface WaylandStatus {
   keyboard_error: string | null;
   /** Outil de collage de secours détecté. */
   paste_fallback: "ydotool" | "wtype" | null;
+  /** État de ydotool : "ready" | "not_installed" | "no_daemon" | "denied" ("" si inconnu). */
+  ydotool: string;
+  /** Socket de ydotoold trouvé. */
+  ydotool_socket: string | null;
 }
 
 /** Progression de la transcription d'un fichier (événement `file-transcription-progress`). */

@@ -175,6 +175,10 @@ pub struct WaylandStatus {
     pub keyboard_error: Option<String>,
     /// Outil de collage de secours détecté : "ydotool" | "wtype" | null.
     pub paste_fallback: Option<String>,
+    /// État de ydotool : "ready" | "not_installed" | "no_daemon" | "denied".
+    pub ydotool: String,
+    /// Socket de ydotoold trouvé (prêt ou refusé).
+    pub ydotool_socket: Option<String>,
 }
 
 /// État partagé (géré par Tauri).

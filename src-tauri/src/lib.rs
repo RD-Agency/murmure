@@ -595,7 +595,7 @@ async fn wayland_refresh(app: AppHandle) -> wayland::WaylandStatus {
     #[cfg(target_os = "linux")]
     {
         portal::refresh_trigger(&app).await;
-        wayland::update(&app, |s| s.paste_fallback = inject::wayland_fallback_tool().map(str::to_string));
+        wayland::update(&app, inject::refresh_paste_tools);
     }
     wayland::status(&app)
 }

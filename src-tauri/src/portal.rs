@@ -191,7 +191,7 @@ fn ensure_desktop_file() -> Result<bool, String> {
 pub fn init(app: &AppHandle, settings: &Settings) {
     wayland::update(app, |s| {
         s.wayland = true;
-        s.paste_fallback = crate::inject::wayland_fallback_tool().map(str::to_string);
+        crate::inject::refresh_paste_tools(s);
     });
     let restore_keyboard = settings.wayland_restore_token.is_some();
     if !settings.onboarding_done && !restore_keyboard {

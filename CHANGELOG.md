@@ -1,5 +1,20 @@
 # Historique des versions
 
+## 0.1.10 — 30 novembre 2026
+
+- Linux Wayland : outil de collage au choix dans Réglages › Insertion du texte (automatique, portail du
+  bureau, ydotool, wtype). Sous KDE, KMail et KWrite ne reçoivent pas le collage envoyé par le portail
+  alors que celui-ci répond « ok » : choisir ydotool contourne le problème. Les réglages disent pourquoi
+  ydotool n'est pas prêt (non installé, service arrêté, accès refusé). Le socket de `ydotoold` est
+  cherché dans `YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket`, `/run/ydotoold/socket` et
+  `/tmp/.ydotool_socket`, puis transmis à `ydotool`.
+- Presse-papiers : l'ancien contenu est remis 2 s après le collage (au lieu de 250 ms), en arrière-plan.
+  Si le collage n'est pas arrivé, un Ctrl+V manuel colle encore le texte dicté.
+- Menu de l'icône : « Copier la dernière dictée ».
+- Transcription vide : la pastille affiche « Rien entendu » et le journal note la durée et le niveau
+  sonore, au lieu de ne rien faire.
+- Mise à jour : le journal note l'adresse du fichier téléchargé (variante CUDA, Vulkan ou standard).
+
 ## 0.1.9 — 13 novembre 2026
 
 - Linux .rpm : la mise à jour depuis Murmure s'installe par `dnf` (Fedora) ou `zypper` (openSUSE),

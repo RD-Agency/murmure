@@ -55,6 +55,19 @@ pub enum WaylandPasteKeys {
     TypeText,
 }
 
+/// Linux Wayland : outil qui envoie le collage. `Auto` essaie le portail, puis ydotool, puis wtype.
+/// Le portail répond « ok » même quand l'application ne reçoit rien (KMail, KWrite sous KWin) :
+/// forcer ydotool contourne ce cas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaylandPasteBackend {
+    #[default]
+    Auto,
+    Portal,
+    Ydotool,
+    Wtype,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -83,6 +96,8 @@ pub struct Settings {
     pub restore_clipboard: bool,
     /// Linux Wayland : méthode de collage par le portail.
     pub wayland_paste_keys: WaylandPasteKeys,
+    /// Linux Wayland : outil de collage (automatique par défaut).
+    pub wayland_paste_backend: WaylandPasteBackend,
     /// Mot de validation : prononcé en fin de dictée, il est retiré et Entrée suit le collage.
     pub submit_word_enabled: bool,
     pub submit_words: Vec<String>,
@@ -147,6 +162,7 @@ impl Default for Settings {
             paste_mode: PasteMode::Paste,
             restore_clipboard: true,
             wayland_paste_keys: WaylandPasteKeys::default(),
+            wayland_paste_backend: WaylandPasteBackend::default(),
             submit_word_enabled: false,
             submit_words: default_submit_words(),
             sounds: true,

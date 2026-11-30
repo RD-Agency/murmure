@@ -1,3 +1,11 @@
+## Nouveautés de la 0.1.10
+
+- **Linux Wayland, collage dans KMail et KWrite** : choisissez l'outil de collage dans Réglages ›
+  Insertion du texte. « ydotool » colle là où le portail du bureau n'arrive pas.
+- **Plus de dictée perdue** : le presse-papiers garde le texte dicté 2 secondes, et « Copier la dernière
+  dictée » est dans le menu de l'icône.
+- **« Rien entendu »** s'affiche quand la dictée ne donne aucun texte.
+
 ## Nouveautés de la 0.1.9
 
 - **Mise à jour sous Fedora 45** : le bouton de mise à jour de Murmure fonctionne de nouveau avec les
