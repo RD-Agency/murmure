@@ -19,7 +19,10 @@ pub const SHORTCUT_ID: &str = "dictation";
 /// `XDG_SESSION_TYPE=wayland` ou `WAYLAND_DISPLAY` défini → Wayland ; `XDG_SESSION_TYPE=x11`
 /// explicite l'emporte sur un `WAYLAND_DISPLAY` hérité (session X11 lancée depuis Wayland).
 pub fn detect_wayland(xdg_session_type: Option<&str>, wayland_display: Option<&str>) -> bool {
-    match xdg_session_type.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    match xdg_session_type
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
         Some("wayland") => true,
         Some("x11") => false,
         _ => wayland_display.is_some_and(|d| !d.trim().is_empty()),
@@ -51,7 +54,8 @@ pub fn accelerator_to_portal(accelerator: &str) -> Option<String> {
             return None;
         }
         match part.to_ascii_lowercase().as_str() {
-            "ctrl" | "control" | "commandorcontrol" | "commandorctrl" | "cmdorctrl" | "cmdorcontrol" => ctrl = true,
+            "ctrl" | "control" | "commandorcontrol" | "commandorctrl" | "cmdorctrl"
+            | "cmdorcontrol" => ctrl = true,
             "alt" | "option" => alt = true,
             "shift" => shift = true,
             "super" | "meta" | "command" | "cmd" => logo = true,
@@ -88,17 +92,26 @@ pub fn accelerator_to_portal(accelerator: &str) -> Option<String> {
 /// Nom de keysym xkb pour une touche d'accélérateur Tauri.
 fn portal_key(part: &str) -> Option<String> {
     // Lettres : « A » ou « KeyA » → « a ».
-    let letter = part.strip_prefix("Key").filter(|r| r.len() == 1).unwrap_or(part);
+    let letter = part
+        .strip_prefix("Key")
+        .filter(|r| r.len() == 1)
+        .unwrap_or(part);
     if letter.len() == 1 {
         let c = letter.chars().next()?;
         if c.is_ascii_alphanumeric() {
             return Some(c.to_ascii_lowercase().to_string());
         }
     }
-    if let Some(d) = part.strip_prefix("Digit").filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit())) {
+    if let Some(d) = part
+        .strip_prefix("Digit")
+        .filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()))
+    {
         return Some(d.to_string());
     }
-    if let Some(d) = part.strip_prefix("Numpad").filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit())) {
+    if let Some(d) = part
+        .strip_prefix("Numpad")
+        .filter(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_digit()))
+    {
         return Some(format!("KP_{d}"));
     }
     if let Some(n) = part.strip_prefix('F').or_else(|| part.strip_prefix('f'))
@@ -195,7 +208,9 @@ pub fn status(app: &AppHandle) -> WaylandStatus {
 
 /// Modifie l'état puis émet `wayland-status` si quelque chose a changé.
 pub fn update(app: &AppHandle, f: impl FnOnce(&mut WaylandStatus)) {
-    let Some(shared) = app.try_state::<WaylandShared>() else { return };
+    let Some(shared) = app.try_state::<WaylandShared>() else {
+        return;
+    };
     let snapshot = {
         let mut st = shared.0.lock();
         let before = st.clone();
@@ -230,20 +245,56 @@ mod tests {
 
     #[test]
     fn accelerateur_vers_portail() {
-        assert_eq!(accelerator_to_portal("Ctrl+Alt+Space").as_deref(), Some("CTRL+ALT+space"));
-        assert_eq!(accelerator_to_portal("Alt+Space").as_deref(), Some("ALT+space"));
-        assert_eq!(accelerator_to_portal("CommandOrControl+Shift+D").as_deref(), Some("CTRL+SHIFT+d"));
-        assert_eq!(accelerator_to_portal("Super+KeyM").as_deref(), Some("LOGO+m"));
+        assert_eq!(
+            accelerator_to_portal("Ctrl+Alt+Space").as_deref(),
+            Some("CTRL+ALT+space")
+        );
+        assert_eq!(
+            accelerator_to_portal("Alt+Space").as_deref(),
+            Some("ALT+space")
+        );
+        assert_eq!(
+            accelerator_to_portal("CommandOrControl+Shift+D").as_deref(),
+            Some("CTRL+SHIFT+d")
+        );
+        assert_eq!(
+            accelerator_to_portal("Super+KeyM").as_deref(),
+            Some("LOGO+m")
+        );
         // Ordre canonique quel que soit l'ordre d'origine.
-        assert_eq!(accelerator_to_portal("Shift+Alt+Control+Digit5").as_deref(), Some("CTRL+ALT+SHIFT+5"));
+        assert_eq!(
+            accelerator_to_portal("Shift+Alt+Control+Digit5").as_deref(),
+            Some("CTRL+ALT+SHIFT+5")
+        );
         assert_eq!(accelerator_to_portal("F9").as_deref(), Some("F9"));
-        assert_eq!(accelerator_to_portal("Ctrl+F12").as_deref(), Some("CTRL+F12"));
-        assert_eq!(accelerator_to_portal("Alt+Numpad0").as_deref(), Some("ALT+KP_0"));
-        assert_eq!(accelerator_to_portal("Ctrl+PageDown").as_deref(), Some("CTRL+Page_Down"));
-        assert_eq!(accelerator_to_portal("Ctrl+ArrowUp").as_deref(), Some("CTRL+Up"));
-        assert_eq!(accelerator_to_portal("Ctrl+Backquote").as_deref(), Some("CTRL+grave"));
-        assert_eq!(accelerator_to_portal("Ctrl+Enter").as_deref(), Some("CTRL+Return"));
-        assert_eq!(accelerator_to_portal(" Ctrl + Alt + Space ").as_deref(), Some("CTRL+ALT+space"));
+        assert_eq!(
+            accelerator_to_portal("Ctrl+F12").as_deref(),
+            Some("CTRL+F12")
+        );
+        assert_eq!(
+            accelerator_to_portal("Alt+Numpad0").as_deref(),
+            Some("ALT+KP_0")
+        );
+        assert_eq!(
+            accelerator_to_portal("Ctrl+PageDown").as_deref(),
+            Some("CTRL+Page_Down")
+        );
+        assert_eq!(
+            accelerator_to_portal("Ctrl+ArrowUp").as_deref(),
+            Some("CTRL+Up")
+        );
+        assert_eq!(
+            accelerator_to_portal("Ctrl+Backquote").as_deref(),
+            Some("CTRL+grave")
+        );
+        assert_eq!(
+            accelerator_to_portal("Ctrl+Enter").as_deref(),
+            Some("CTRL+Return")
+        );
+        assert_eq!(
+            accelerator_to_portal(" Ctrl + Alt + Space ").as_deref(),
+            Some("CTRL+ALT+space")
+        );
     }
 
     #[test]
@@ -258,7 +309,11 @@ mod tests {
 
     #[test]
     fn statut_serialise_en_snake_case() {
-        let s = WaylandStatus { wayland: true, shortcut: PortalState::Active, ..Default::default() };
+        let s = WaylandStatus {
+            wayland: true,
+            shortcut: PortalState::Active,
+            ..Default::default()
+        };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"shortcut\":\"active\""));
         assert!(json.contains("\"keyboard\":\"inactive\""));

@@ -4,10 +4,16 @@ fn main() {
     // `__isPlatformVersionAtLeast` (runtime clang). Quand une version minimale de macOS
     // est imposée (bundle Tauri), rustc ne lie plus ce runtime : on l'ajoute nous-mêmes.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
-        && let Ok(out) = std::process::Command::new("clang").arg("--print-runtime-dir").output()
+        && let Ok(out) = std::process::Command::new("clang")
+            .arg("--print-runtime-dir")
+            .output()
     {
         let dir = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        if !dir.is_empty() && std::path::Path::new(&dir).join("libclang_rt.osx.a").exists() {
+        if !dir.is_empty()
+            && std::path::Path::new(&dir)
+                .join("libclang_rt.osx.a")
+                .exists()
+        {
             println!("cargo:rustc-link-search=native={dir}");
             println!("cargo:rustc-link-lib=static=clang_rt.osx");
         }
@@ -24,7 +30,9 @@ fn main() {
     // /usr/lib/murmure/cuda par le paquet, seul le pilote NVIDIA est requis. DT_RPATH (et non RUNPATH)
     // pour que cublas trouve aussi cublasLt.
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_CUDA");
-    if std::env::var("CARGO_FEATURE_CUDA").is_ok() && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+    if std::env::var("CARGO_FEATURE_CUDA").is_ok()
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+    {
         println!("cargo:rustc-link-arg-bins=-Wl,--disable-new-dtags,-rpath,/usr/lib/murmure/cuda");
     }
     tauri_build::build()

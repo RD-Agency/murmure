@@ -3,13 +3,14 @@ import type { ReactNode } from "react";
 import { hotkeyParts } from "../lib/format";
 import type { View } from "../lib/types";
 import { useApp } from "../store";
-import { IconHistory, IconHome, IconSettings } from "./Icons";
+import { IconGlobe, IconHistory, IconHome, IconSettings } from "./Icons";
 import { Kbd } from "./Kbd";
 import { Logo } from "./Logo";
 
 const ITEMS: { view: View; label: string; icon: ReactNode }[] = [
   { view: "home", label: "Accueil", icon: <IconHome size={16} /> },
   { view: "history", label: "Historique", icon: <IconHistory size={16} /> },
+  { view: "language", label: "Langue", icon: <IconGlobe size={16} /> },
   { view: "settings", label: "Réglages", icon: <IconSettings size={16} /> },
 ];
 

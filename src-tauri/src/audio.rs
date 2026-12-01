@@ -9,10 +9,10 @@
 //!   si fourni (découpage pendant l'enregistrement) ;
 //! - au `stop()`, coupe le flux, vide le rééchantillonneur et renvoie tout l'audio en 16 kHz.
 
-use anyhow::{anyhow, bail, Context};
+use crate::audio_file::StreamResampler;
+use anyhow::{Context, anyhow, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
-use crate::audio_file::StreamResampler;
 #[cfg(test)]
 use rubato::{FftFixedIn, Resampler};
 use serde::Serialize;
@@ -49,7 +49,10 @@ pub fn list_input_devices() -> Vec<AudioDevice> {
                 if devices.iter().any(|x| x.name == name) {
                     continue; // certains hôtes listent des doublons
                 }
-                devices.push(AudioDevice { is_default: name == default_name, name });
+                devices.push(AudioDevice {
+                    is_default: name == default_name,
+                    name,
+                });
             }
         }
         Err(e) => log::warn!("Énumération des micros impossible : {e}"),
@@ -110,7 +113,9 @@ fn server_fallback(host: &cpal::Host) -> Option<(cpal::Device, cpal::SupportedSt
     }
     let devices: Vec<cpal::Device> = host.input_devices().ok()?.collect();
     ["pipewire", "pulse"].iter().find_map(|want| {
-        let d = devices.iter().find(|d| d.name().ok().as_deref() == Some(*want))?;
+        let d = devices
+            .iter()
+            .find(|d| d.name().ok().as_deref() == Some(*want))?;
         let c = d.default_input_config().ok()?;
         Some((d.clone(), c))
     })
@@ -159,7 +164,10 @@ impl Recorder {
 
         // On attend que le flux soit réellement démarré pour remonter les erreurs tôt.
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(Recorder { cmd_tx: Some(cmd_tx), worker: Some(worker) }),
+            Ok(Ok(())) => Ok(Recorder {
+                cmd_tx: Some(cmd_tx),
+                worker: Some(worker),
+            }),
             Ok(Err(e)) => {
                 let _ = worker.join();
                 Err(e)
@@ -176,7 +184,10 @@ impl Recorder {
         if let Some(tx) = self.cmd_tx.take() {
             let _ = tx.send(Command::Stop);
         }
-        let worker = self.worker.take().ok_or_else(|| anyhow!("Enregistrement déjà arrêté"))?;
+        let worker = self
+            .worker
+            .take()
+            .ok_or_else(|| anyhow!("Enregistrement déjà arrêté"))?;
         worker
             .join()
             .map_err(|_| anyhow!("Le thread audio s'est arrêté brutalement"))?
@@ -271,11 +282,14 @@ fn open_stream(
                 None => {
                     // Micro débranché : on retombe sur le défaut plutôt que d'échouer.
                     log::warn!("Micro « {name} » introuvable, utilisation du micro par défaut");
-                    host.default_input_device().ok_or_else(|| anyhow!("Aucun micro disponible"))?
+                    host.default_input_device()
+                        .ok_or_else(|| anyhow!("Aucun micro disponible"))?
                 }
             }
         }
-        None => host.default_input_device().ok_or_else(|| anyhow!("Aucun micro disponible"))?,
+        None => host
+            .default_input_device()
+            .ok_or_else(|| anyhow!("Aucun micro disponible"))?,
     };
 
     let (device, supported) = match device.default_input_config() {
@@ -370,17 +384,28 @@ struct LevelMeter {
 
 impl LevelMeter {
     fn feed(&mut self, samples: &[f32]) {
-        self.sum_sq += samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum::<f64>();
+        self.sum_sq += samples
+            .iter()
+            .map(|&s| f64::from(s) * f64::from(s))
+            .sum::<f64>();
         self.count += samples.len();
     }
 
     fn take_level(&mut self) -> f32 {
-        let rms = if self.count == 0 { 0.0 } else { (self.sum_sq / self.count as f64).sqrt() as f32 };
+        let rms = if self.count == 0 {
+            0.0
+        } else {
+            (self.sum_sq / self.count as f64).sqrt() as f32
+        };
         self.sum_sq = 0.0;
         self.count = 0;
         let target = rms_to_level(rms);
         // Attaque immédiate, relâchement progressif (évite le scintillement de la pastille).
-        self.level = if target >= self.level { target } else { self.level * 0.7 + target * 0.3 };
+        self.level = if target >= self.level {
+            target
+        } else {
+            self.level * 0.7 + target * 0.3
+        };
         self.level
     }
 }
@@ -444,10 +469,17 @@ mod tests {
 
     #[test]
     fn monitor_source_detection() {
-        assert!(is_monitor_source("alsa_output.pci-0000_02_00.1.pro-output-3.monitor"));
-        assert!(!is_monitor_source("alsa_input.usb-046d_HD_Pro_Webcam_C920-02.analog-stereo"));
+        assert!(is_monitor_source(
+            "alsa_output.pci-0000_02_00.1.pro-output-3.monitor"
+        ));
+        assert!(!is_monitor_source(
+            "alsa_input.usb-046d_HD_Pro_Webcam_C920-02.analog-stereo"
+        ));
         let info = "Server Name: pulseaudio\nDefault Sink: alsa_output.x\nDefault Source: alsa_output.x.monitor\n";
-        assert_eq!(parse_default_source(info).as_deref(), Some("alsa_output.x.monitor"));
+        assert_eq!(
+            parse_default_source(info).as_deref(),
+            Some("alsa_output.x.monitor")
+        );
         assert_eq!(parse_default_source("Server Name: x\n"), None);
         assert!(follows_server_default(None));
         assert!(follows_server_default(Some("default")));

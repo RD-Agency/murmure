@@ -31,7 +31,12 @@ pub struct SilenceDetector {
 impl SilenceDetector {
     /// `hold` : durée de silence qui termine la dictée.
     pub fn new(hold: Duration) -> Self {
-        Self { hold, floor: None, voiced: false, quiet_since: None }
+        Self {
+            hold,
+            floor: None,
+            voiced: false,
+            quiet_since: None,
+        }
     }
 
     /// Ajoute une mesure ; vrai tant que le silence qui suit la parole dure depuis au moins `hold`.
@@ -54,7 +59,9 @@ impl SilenceDetector {
         }
         if level >= voice_threshold - HYSTERESIS {
             // Zone intermédiaire : ni parole franche ni silence, le compte à rebours continue.
-            return self.quiet_since.is_some_and(|t| now.saturating_duration_since(t) >= self.hold);
+            return self
+                .quiet_since
+                .is_some_and(|t| now.saturating_duration_since(t) >= self.hold);
         }
         let since = *self.quiet_since.get_or_insert(now);
         now.saturating_duration_since(since) >= self.hold
@@ -87,9 +94,13 @@ mod tests {
     #[test]
     fn silence_apres_parole_termine() {
         // Bruit de fond, une seconde de parole, puis silence : signal après environ 2 s de silence.
-        let fired = first_fire(2000, &[(0.10, 15), (0.70, 30), (0.10, 120)]).expect("devait s'arrêter");
+        let fired =
+            first_fire(2000, &[(0.10, 15), (0.70, 30), (0.10, 120)]).expect("devait s'arrêter");
         let silence_start = 45 * 33;
-        assert!((silence_start + 1980..=silence_start + 2100).contains(&fired), "{fired}");
+        assert!(
+            (silence_start + 1980..=silence_start + 2100).contains(&fired),
+            "{fired}"
+        );
     }
 
     #[test]

@@ -2,13 +2,11 @@
 import { useEffect, useState } from "react";
 import { Button } from "../components/Button";
 import { Group, Row, Section } from "../components/Card";
-import { CorrectionSettings, HistorySettings } from "../components/HistorySettings";
+import { HistorySettings } from "../components/HistorySettings";
 import { HotkeyRecorder } from "../components/HotkeyRecorder";
 import {
-  IconBook,
   IconClipboard,
   IconCpu,
-  IconGlobe,
   IconHistory,
   IconKeyboard,
   IconLaptop,
@@ -18,7 +16,6 @@ import {
 } from "../components/Icons";
 import { ModelList } from "../components/ModelList";
 import { PageHeader } from "../components/PageHeader";
-import { PunctuationSettings } from "../components/PunctuationSettings";
 import { RemoteForm } from "../components/RemoteForm";
 import { SaveIndicator } from "../components/SaveIndicator";
 import { Segmented } from "../components/Segmented";
@@ -27,8 +24,7 @@ import { Switch } from "../components/Switch";
 import { UpdateRow } from "../components/UpdateBanner";
 import { useWayland, WaylandPanel } from "../components/WaylandPanel";
 import { api, errorMessage } from "../lib/api";
-import { LANGUAGES } from "../lib/format";
-import type { AudioDevice, HotkeyMode, Platform, WaylandPasteBackend, WaylandPasteKeys } from "../lib/types";
+import type { AudioDevice, HotkeyMode, OverlayMode, Platform, WaylandPasteBackend, WaylandPasteKeys } from "../lib/types";
 import { useApp } from "../store";
 
 const MODES: { value: HotkeyMode; title: string; text: string; recommended?: boolean }[] = [
@@ -51,6 +47,32 @@ const AUTO_STOP: { value: number; label: string }[] = [
   { value: 5000, label: "Après 5 s de silence" },
   { value: 10000, label: "Après 10 s de silence" },
 ];
+
+const PASTE_DELAYS: { value: string; label: string }[] = [
+  { value: "auto", label: "Automatique (par défaut)" },
+  { value: "0", label: "Aucun" },
+  { value: "300", label: "0,3 s" },
+  { value: "500", label: "0,5 s" },
+  { value: "1000", label: "1 s" },
+  { value: "1500", label: "1,5 s" },
+];
+
+/** Explication sous « Pastille pendant la dictée ». */
+function overlayHint(mode: OverlayMode, wayland: boolean): string {
+  if (wayland) {
+    switch (mode) {
+      case "show":
+        return "Sous Wayland, le bureau peut donner le focus à la pastille : le texte risque alors de ne pas arriver dans l'application (KMail, KWrite…).";
+      case "hide":
+        return "L'état de la dictée s'affiche dans l'icône de la barre système, les erreurs en notification.";
+      default:
+        return "Masquée sous Wayland, où le bureau lui donne le focus et empêche le collage. L'état s'affiche dans l'icône de la barre système, les erreurs en notification.";
+    }
+  }
+  return mode === "hide"
+    ? "L'état de la dictée s'affiche seulement dans l'icône de la barre des menus ou de la barre système."
+    : "Petite pastille en bas de l'écran pendant l'enregistrement et la transcription.";
+}
 
 /** « terminé, envoyer » ↔ ["terminé", "envoyer"] */
 function parseWords(text: string): string[] {
@@ -87,7 +109,7 @@ export function Settings() {
 
   return (
     <div className="flex h-full flex-col">
-      <PageHeader title="Réglages" subtitle="Les modifications sont enregistrées automatiquement." right={<SaveIndicator />} />
+      <PageHeader title="Réglages" subtitle="Réglages de l'application, enregistrés automatiquement. La langue et le vocabulaire ont leur propre page." right={<SaveIndicator />} />
       <div className="flex-1 overflow-y-auto px-10 pb-16">
         <div className="mx-auto grid max-w-[760px] gap-9">
           {/* Moteur */}
@@ -114,69 +136,6 @@ export function Settings() {
               <div key={settings.engine} className="animate-fade-in">
                 {settings.engine === "local" ? <ModelList /> : <RemoteForm />}
               </div>
-            </Group>
-          </Section>
-
-          {/* Langue + vocabulaire */}
-          <Section id="langue" title="Langue et vocabulaire" icon={<IconGlobe size={15} />}>
-            <Group>
-              <Row
-                label="Langue parlée"
-                htmlFor="language"
-                description="Fixer la langue est plus rapide et plus fiable que la détection automatique."
-              >
-                <Select id="language" value={settings.language} onChange={(e) => update({ language: e.target.value })} className="w-[210px]">
-                  {LANGUAGES.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      {l.label}
-                    </option>
-                  ))}
-                </Select>
-              </Row>
-              {(settings.language === "fr" || settings.language === "auto") && (
-                <Row
-                  label="Ponctuation dictée"
-                  htmlFor="spoken-punctuation"
-                  description="Dites « virgule », « point », « point à la ligne », « deux points », « ouvrez les guillemets »… : Murmure écrit le signe."
-                >
-                  <Switch
-                    id="spoken-punctuation"
-                    label="Ponctuation dictée"
-                    checked={settings.spoken_punctuation}
-                    onChange={(spoken_punctuation) => update({ spoken_punctuation })}
-                  />
-                </Row>
-              )}
-              {settings.spoken_punctuation && (settings.language === "fr" || settings.language === "auto") && <PunctuationSettings />}
-              <Row
-                label="Textes courts"
-                htmlFor="short-text"
-                description="Pour trois mots ou moins, pas de point final ni de majuscule en tête : pratique pour un nom, une réponse brève ou une recherche."
-              >
-                <Switch
-                  id="short-text"
-                  label="Textes courts"
-                  checked={settings.short_text_plain}
-                  onChange={(short_text_plain) => update({ short_text_plain })}
-                />
-              </Row>
-              <div className="px-4 py-3.5">
-                <label htmlFor="initial-prompt" className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                  <IconBook size={14} className="text-subtle" /> Vocabulaire
-                </label>
-                <p className="mt-0.5 mb-2.5 text-[12.5px] text-muted">
-                  Noms propres, jargon, sigles : quelques mots ou une phrase dans le style souhaité aident Whisper à les orthographier.
-                </p>
-                <textarea
-                  id="initial-prompt"
-                  rows={3}
-                  className="field resize-none leading-relaxed"
-                  placeholder="Ex. : Murmure, Kubernetes, Mme Lefèvre, RGPD, SIRET."
-                  value={settings.initial_prompt}
-                  onChange={(e) => update({ initial_prompt: e.target.value }, 600)}
-                />
-              </div>
-              <CorrectionSettings />
             </Group>
           </Section>
 
@@ -362,6 +321,30 @@ export function Settings() {
                   onChange={(restore_clipboard) => update({ restore_clipboard })}
                 />
               </Row>
+              {settings.paste_mode === "paste" && (
+                <Row
+                  label="Délai avant collage"
+                  htmlFor="paste-delay"
+                  description={
+                    wayland
+                      ? "Laisse au bureau le temps de rendre la main à l'application avant de coller. Augmentez-le si le texte n'arrive pas (KMail, KWrite…)."
+                      : "Laisse à l'application le temps de reprendre la main avant de coller. Utile seulement si le texte arrive mal."
+                  }
+                >
+                  <Select
+                    id="paste-delay"
+                    value={settings.paste_delay_ms === null ? "auto" : String(settings.paste_delay_ms)}
+                    onChange={(e) => update({ paste_delay_ms: e.target.value === "auto" ? null : Number(e.target.value) })}
+                    className="w-[210px]"
+                  >
+                    {PASTE_DELAYS.map((d) => (
+                      <option key={d.value} value={d.value}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Row>
+              )}
               <div className="px-4 py-3.5">
                 <div className="flex items-center gap-6">
                   <div className="min-w-0 flex-1">
@@ -410,6 +393,18 @@ export function Settings() {
             <Group>
               <Row label="Sons" htmlFor="sounds" description="Un léger signal au début et à la fin de la dictée.">
                 <Switch id="sounds" label="Sons" checked={settings.sounds} onChange={(sounds) => update({ sounds })} />
+              </Row>
+              <Row label="Pastille pendant la dictée" htmlFor="overlay-mode" description={overlayHint(settings.overlay_mode, wayland !== null)}>
+                <Select
+                  id="overlay-mode"
+                  value={settings.overlay_mode}
+                  onChange={(e) => update({ overlay_mode: e.target.value as OverlayMode })}
+                  className="w-[210px]"
+                >
+                  <option value="auto">Automatique (par défaut)</option>
+                  <option value="show">Toujours afficher</option>
+                  <option value="hide">Ne pas afficher</option>
+                </Select>
               </Row>
               <Row label="Lancer au démarrage" htmlFor="autostart" description="Murmure s'ouvre discrètement dans la barre de menus.">
                 <Switch

@@ -12,28 +12,28 @@ pub mod settings;
 // Modules système
 pub mod correction;
 pub mod dictaphone;
-pub mod history;
 pub mod ducking;
+pub mod history;
 pub mod hotkey;
 pub mod inject;
 pub mod install;
 pub mod overlay;
 pub mod permissions;
 pub mod pipeline;
+#[cfg(target_os = "linux")]
+pub mod portal;
 pub mod postprocess;
+pub mod punctuation;
 pub mod silence;
 pub mod state;
 pub mod tray;
-pub mod punctuation;
 pub mod updater;
 pub mod wayland;
-#[cfg(target_os = "linux")]
-pub mod portal;
 
 use crate::engine::RemoteEngine;
 use crate::history::{
-    AudioUsage, CorrectionResult, ExportFormat, HistoryEntry, HistoryPage, HistoryQuery, HistoryState,
-    VocabularySuggestion,
+    AudioUsage, CorrectionResult, ExportFormat, HistoryEntry, HistoryPage, HistoryQuery,
+    HistoryState, VocabularySuggestion,
 };
 use crate::models::ModelInfo;
 use crate::pipeline::Command;
@@ -85,12 +85,20 @@ fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-async fn save_settings(app: AppHandle, state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+async fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> CmdResult<()> {
     apply_settings(&app, &state, settings).await
 }
 
 /// Valide, enregistre et applique de nouveaux réglages (interface et import).
-async fn apply_settings(app: &AppHandle, state: &AppState, mut settings: Settings) -> CmdResult<()> {
+async fn apply_settings(
+    app: &AppHandle,
+    state: &AppState,
+    mut settings: Settings,
+) -> CmdResult<()> {
     let app = app.clone();
     let old = state.settings();
     // Champ géré par Rust (portail Wayland) : la copie du front peut être périmée.
@@ -157,9 +165,17 @@ async fn apply_settings(app: &AppHandle, state: &AppState, mut settings: Setting
 
 /// Exporte les réglages : boîte d'enregistrement, puis écriture. `None` si l'utilisateur annule.
 #[tauri::command]
-async fn export_config(app: AppHandle, state: State<'_, AppState>, include_secrets: bool) -> CmdResult<Option<String>> {
+async fn export_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    include_secrets: bool,
+) -> CmdResult<Option<String>> {
     let settings = state.settings();
-    let api_key = if include_secrets { state.api_key() } else { None };
+    let api_key = if include_secrets {
+        state.api_key()
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
         let Some(path) = app
@@ -184,7 +200,10 @@ async fn export_config(app: AppHandle, state: State<'_, AppState>, include_secre
 
 /// Exporte le fichier d'instructions de ponctuation (texte lisible). `None` si l'utilisateur annule.
 #[tauri::command]
-async fn export_punctuation(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<String>> {
+async fn export_punctuation(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CmdResult<Option<String>> {
     let text = state.settings().punctuation.to_file();
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_dialog::DialogExt;
@@ -222,8 +241,11 @@ async fn import_punctuation(app: AppHandle) -> CmdResult<Option<punctuation::Rul
         else {
             return Ok(None);
         };
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("Lecture impossible : {e}"))?;
-        punctuation::Rules::from_file(&text).map(Some).map_err(|e| format!("Fichier de ponctuation invalide, {e}"))
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("Lecture impossible : {e}"))?;
+        punctuation::Rules::from_file(&text)
+            .map(Some)
+            .map_err(|e| format!("Fichier de ponctuation invalide, {e}"))
     })
     .await
     .map_err(err_str)?
@@ -246,15 +268,25 @@ async fn import_config(app: AppHandle, state: State<'_, AppState>) -> CmdResult<
         else {
             return Ok(None);
         };
-        config_transfer::read(&path).and_then(|f| config_transfer::merge(&current, &f)).map(Some)
+        config_transfer::read(&path)
+            .and_then(|f| config_transfer::merge(&current, &f))
+            .map(Some)
     })
     .await
     .map_err(err_str)??;
-    let Some(imported) = imported else { return Ok(None) };
+    let Some(imported) = imported else {
+        return Ok(None);
+    };
     if let Some(key) = imported.api_key {
-        let res = tauri::async_runtime::spawn_blocking(move || settings::set_api_key(&key)).await.map_err(err_str)?;
+        let res = tauri::async_runtime::spawn_blocking(move || settings::set_api_key(&key))
+            .await
+            .map_err(err_str)?;
         state.invalidate_api_key();
-        res.map_err(|e| format!("Réglages non importés : clé API impossible à enregistrer dans le trousseau ({e})"))?;
+        res.map_err(|e| {
+            format!(
+                "Réglages non importés : clé API impossible à enregistrer dans le trousseau ({e})"
+            )
+        })?;
     }
     apply_settings(&app, &state, imported.settings).await?;
     Ok(Some(state.settings()))
@@ -297,12 +329,22 @@ async fn test_remote(
     if endpoint.is_empty() {
         return Err("Renseignez l'adresse du serveur.".into());
     }
-    let api_key = match api_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty()) {
+    let api_key = match api_key
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+    {
         Some(k) => Some(k),
         None => state.api_key(),
     };
-    let engine = RemoteEngine { endpoint, api_key, model };
-    engine.test().await.map_err(|e| format!("Échec du test : {e}"))
+    let engine = RemoteEngine {
+        endpoint,
+        api_key,
+        model,
+    };
+    engine
+        .test()
+        .await
+        .map_err(|e| format!("Échec du test : {e}"))
 }
 
 // ───────────────────────────── Audio et modèles ──────────────────────────────
@@ -419,7 +461,10 @@ async fn get_history(history: State<'_, HistoryState>) -> CmdResult<Vec<HistoryE
 }
 
 #[tauri::command]
-async fn search_history(history: State<'_, HistoryState>, query: HistoryQuery) -> CmdResult<HistoryPage> {
+async fn search_history(
+    history: State<'_, HistoryState>,
+    query: HistoryQuery,
+) -> CmdResult<HistoryPage> {
     with_history(&history, move |db| db.search(&query)).await
 }
 
@@ -435,7 +480,11 @@ async fn clear_history(history: State<'_, HistoryState>) -> CmdResult<()> {
 
 /// Correction manuelle : nouveau texte, paire avant/après et termes corrigés.
 #[tauri::command]
-async fn correct_history_entry(history: State<'_, HistoryState>, id: String, text: String) -> CmdResult<CorrectionResult> {
+async fn correct_history_entry(
+    history: State<'_, HistoryState>,
+    id: String,
+    text: String,
+) -> CmdResult<CorrectionResult> {
     with_history(&history, move |db| db.correct(&id, &text)).await
 }
 
@@ -445,16 +494,25 @@ async fn get_vocabulary_suggestions(
     history: State<'_, HistoryState>,
 ) -> CmdResult<Vec<VocabularySuggestion>> {
     let s = state.settings();
-    with_history(&history, move |db| db.suggestions(&s.initial_prompt, &s.replacements)).await
+    with_history(&history, move |db| {
+        db.suggestions(&s.initial_prompt, &s.replacements)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn dismiss_vocabulary_suggestion(history: State<'_, HistoryState>, term: String) -> CmdResult<()> {
+async fn dismiss_vocabulary_suggestion(
+    history: State<'_, HistoryState>,
+    term: String,
+) -> CmdResult<()> {
     with_history(&history, move |db| db.dismiss_suggestion(&term)).await
 }
 
 #[tauri::command]
-async fn get_audio_usage(state: State<'_, AppState>, history: State<'_, HistoryState>) -> CmdResult<AudioUsage> {
+async fn get_audio_usage(
+    state: State<'_, AppState>,
+    history: State<'_, HistoryState>,
+) -> CmdResult<AudioUsage> {
     let cap = state.settings().audio_cap_bytes();
     with_history(&history, move |db| db.audio_usage(cap)).await
 }
@@ -466,8 +524,13 @@ async fn delete_all_audio(history: State<'_, HistoryState>) -> CmdResult<()> {
 
 /// Audio d'une dictée en WAV, transmis en binaire (ArrayBuffer côté JavaScript).
 #[tauri::command]
-async fn get_dictation_audio(history: State<'_, HistoryState>, id: String) -> CmdResult<tauri::ipc::Response> {
-    with_history(&history, move |db| db.audio_wav(&id)).await.map(tauri::ipc::Response::new)
+async fn get_dictation_audio(
+    history: State<'_, HistoryState>,
+    id: String,
+) -> CmdResult<tauri::ipc::Response> {
+    with_history(&history, move |db| db.audio_wav(&id))
+        .await
+        .map(tauri::ipc::Response::new)
 }
 
 /// Exporte l'historique filtré dans Documents/Murmure ; renvoie le chemin créé.
@@ -478,7 +541,9 @@ async fn export_history(
     query: HistoryQuery,
     format: ExportFormat,
 ) -> CmdResult<String> {
-    let base = dirs::document_dir().unwrap_or_else(|| state.data_dir.clone()).join("Murmure");
+    let base = dirs::document_dir()
+        .unwrap_or_else(|| state.data_dir.clone())
+        .join("Murmure");
     let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
     let dest = match format {
         ExportFormat::Csv => base.join(format!("historique-{stamp}.csv")),
@@ -493,7 +558,11 @@ async fn export_history(
     .await
     .map_err(|e| format!("Export impossible : {e}"))?;
     if n == 0 {
-        let _ = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
         return Err(match format {
             ExportFormat::Corpus => "Aucune dictée avec audio à exporter.".into(),
             _ => "Aucune dictée à exporter.".into(),
@@ -626,7 +695,11 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
     std::fs::create_dir_all(&config_dir)?;
     std::fs::create_dir_all(&data_dir)?;
-    log::info!("config : {} — données : {}", config_dir.display(), data_dir.display());
+    log::info!(
+        "config : {} — données : {}",
+        config_dir.display(),
+        data_dir.display()
+    );
 
     let relaunched_hidden = updater::take_relaunch_hidden(&config_dir);
     // Volume resté baissé si Murmure s'est arrêté brutalement pendant une dictée.
@@ -664,7 +737,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Mises à jour silencieuses : vérification, téléchargement, redémarrage quand l'app est inactive.
     updater::spawn_background(&handle);
 
-    if (relaunched_hidden || std::env::args().any(|a| a == HIDDEN_ARG)) && settings.onboarding_done {
+    if (relaunched_hidden || std::env::args().any(|a| a == HIDDEN_ARG)) && settings.onboarding_done
+    {
         hide_main_window(&handle);
     }
     Ok(())
@@ -677,8 +751,8 @@ pub fn run() {
         // on le coupe, `updater.rs` trace lui-même ces cas en debug.
         "info,murmure_lib=debug,tauri_plugin_updater=off",
     ))
-        .format_timestamp_millis()
-        .init();
+    .format_timestamp_millis()
+    .init();
 
     // `murmure --install-model [id]` : mode console, AVANT Tauri et le single-instance
     // (aucune fenêtre, fonctionne même si une instance graphique tourne déjà).

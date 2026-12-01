@@ -81,10 +81,19 @@ impl Default for Rules {
 
 /// Signes personnels proposés au premier lancement (modifiables, supprimables).
 pub fn default_custom() -> Vec<CustomMark> {
-    [("esperluette", "&"), ("arobase", "@"), ("barre oblique", "/"), ("ouvrez les crochets", "["), ("fermez les crochets", "]")]
-        .into_iter()
-        .map(|(spoken, sign)| CustomMark { spoken: spoken.into(), sign: sign.into() })
-        .collect()
+    [
+        ("esperluette", "&"),
+        ("arobase", "@"),
+        ("barre oblique", "/"),
+        ("ouvrez les crochets", "["),
+        ("fermez les crochets", "]"),
+    ]
+    .into_iter()
+    .map(|(spoken, sign)| CustomMark {
+        spoken: spoken.into(),
+        sign: sign.into(),
+    })
+    .collect()
 }
 
 impl Rules {
@@ -114,7 +123,10 @@ impl Rules {
         );
         out.push_str("# garder | ignorer si je dicte | toujours ignorer\n");
         out.push_str(&format!("ponctuation de whisper = {whisper}\n"));
-        out.push_str(&format!("majuscule après un retour à la ligne = {}\n", yes(self.capitalize_after_newline)));
+        out.push_str(&format!(
+            "majuscule après un retour à la ligne = {}\n",
+            yes(self.capitalize_after_newline)
+        ));
         out.push_str(&format!(
             "pas de majuscule après une virgule ou un point-virgule = {}\n",
             yes(self.lowercase_after_comma)
@@ -129,7 +141,10 @@ impl Rules {
     /// Lit un fichier d'instructions. Les règles absentes gardent leur valeur par défaut ; une
     /// ligne illisible est signalée avec son numéro.
     pub fn from_file(text: &str) -> Result<Self, String> {
-        let mut rules = Rules { custom: Vec::new(), ..Rules::default() };
+        let mut rules = Rules {
+            custom: Vec::new(),
+            ..Rules::default()
+        };
         let mut section = "";
         for (n, raw) in text.lines().enumerate() {
             let line = raw.trim();
@@ -165,7 +180,10 @@ impl Rules {
                         } else if v.contains("garder") {
                             WhisperPunctuation::Keep
                         } else {
-                            return Err(format!("ligne {} : « garder », « ignorer si je dicte » ou « toujours ignorer » attendu", n + 1));
+                            return Err(format!(
+                                "ligne {} : « garder », « ignorer si je dicte » ou « toujours ignorer » attendu",
+                                n + 1
+                            ));
                         };
                     } else if k.contains("ligne") || k.contains("paragraphe") {
                         rules.capitalize_after_newline = flag()?;
@@ -179,9 +197,17 @@ impl Rules {
                     if key.is_empty() || value.is_empty() {
                         return Err(format!("ligne {} : mot et signe obligatoires", n + 1));
                     }
-                    rules.custom.push(CustomMark { spoken: key.to_string(), sign: unescape_sign(value) });
+                    rules.custom.push(CustomMark {
+                        spoken: key.to_string(),
+                        sign: unescape_sign(value),
+                    });
                 }
-                _ => return Err(format!("ligne {} : section [règles] ou [signes] attendue avant", n + 1)),
+                _ => {
+                    return Err(format!(
+                        "ligne {} : section [règles] ou [signes] attendue avant",
+                        n + 1
+                    ));
+                }
             }
         }
         Ok(rules)
@@ -242,7 +268,12 @@ struct Spec {
 }
 
 fn spec(text: &str, space_before: bool, space_after: bool, kind: Kind) -> Spec {
-    Spec { text: text.to_string(), space_before, space_after, kind }
+    Spec {
+        text: text.to_string(),
+        space_before,
+        space_after,
+        kind,
+    }
 }
 
 /// Espaces et rôle déduits du signe écrit par l'utilisateur.
@@ -279,46 +310,104 @@ fn apos(words: &str) -> String {
 }
 
 fn command_re(words: &str) -> Regex {
-    Regex::new(&format!(r"(?i){AROUND}\b(?:{})\b{AROUND}", apos(words))).expect("motif de ponctuation")
+    Regex::new(&format!(r"(?i){AROUND}\b(?:{})\b{AROUND}", apos(words)))
+        .expect("motif de ponctuation")
 }
 
 fn guarded_re(words: &str) -> Regex {
-    Regex::new(&format!(r"(?i)(?P<prev>[\p{{L}}'’]+)?(?P<cmd>{AROUND}\b(?:{}){AROUND})", apos(words))).expect("motif de ponctuation")
+    Regex::new(&format!(
+        r"(?i)(?P<prev>[\p{{L}}'’]+)?(?P<cmd>{AROUND}\b(?:{}){AROUND})",
+        apos(words)
+    ))
+    .expect("motif de ponctuation")
 }
 
 /// Table intégrée. Ordre = priorité (les plus longues d'abord).
 static COMMANDS: Lazy<Vec<(Regex, Spec)>> = Lazy::new(|| {
     let nl = |t: &str, period: bool| spec(t, false, false, Kind::Newline { period });
     vec![
-        (command_re(r"point[,.]?\s+(?:et\s+)?(?:nouveau\s+paragraphe|nouvel\s+alinéa)"), nl(".\n\n", true)),
-        (command_re(r"point[,.]?\s+(?:et\s+)?(?:(?:retour|passez|passer|aller)\s+)?à\s+la\s+ligne|point[,.]?\s+nouvelle\s+ligne"), nl(".\n", true)),
-        (command_re(r"nouveau\s+paragraphe|nouvel\s+alinéa|saut\s+de\s+paragraphe"), nl("\n\n", false)),
-        (command_re(r"(?:retour|passez|passer|aller)\s+à\s+la\s+ligne|à\s+la\s+ligne|nouvelle\s+ligne"), nl("\n", false)),
-        (command_re(r"points?\s+d'interrogation"), spec("?", true, true, Kind::Stop)),
-        (command_re(r"points?\s+d'exclamation"), spec("!", true, true, Kind::Stop)),
-        (command_re(r"points?\s+de\s+suspension|trois\s+petits\s+points"), spec("…", false, true, Kind::Neutral)),
-        (command_re(r"point[\s,.-]+virgule"), spec(";", true, true, Kind::Weak)),
-        (command_re(r"point\s+final"), spec(".", false, true, Kind::Stop)),
         (
-            command_re(r"(?:ouvrez|ouvrir|ouvre|ouvrons|ouvrent)\s+(?:les\s+|des\s+)?guillemets?|guillemets?\s+ouvrants?|début\s+de\s+(?:la\s+)?citation"),
+            command_re(r"point[,.]?\s+(?:et\s+)?(?:nouveau\s+paragraphe|nouvel\s+alinéa)"),
+            nl(".\n\n", true),
+        ),
+        (
+            command_re(
+                r"point[,.]?\s+(?:et\s+)?(?:(?:retour|passez|passer|aller)\s+)?à\s+la\s+ligne|point[,.]?\s+nouvelle\s+ligne",
+            ),
+            nl(".\n", true),
+        ),
+        (
+            command_re(r"nouveau\s+paragraphe|nouvel\s+alinéa|saut\s+de\s+paragraphe"),
+            nl("\n\n", false),
+        ),
+        (
+            command_re(
+                r"(?:retour|passez|passer|aller)\s+à\s+la\s+ligne|à\s+la\s+ligne|nouvelle\s+ligne",
+            ),
+            nl("\n", false),
+        ),
+        (
+            command_re(r"points?\s+d'interrogation"),
+            spec("?", true, true, Kind::Stop),
+        ),
+        (
+            command_re(r"points?\s+d'exclamation"),
+            spec("!", true, true, Kind::Stop),
+        ),
+        (
+            command_re(r"points?\s+de\s+suspension|trois\s+petits\s+points"),
+            spec("…", false, true, Kind::Neutral),
+        ),
+        (
+            command_re(r"point[\s,.-]+virgule"),
+            spec(";", true, true, Kind::Weak),
+        ),
+        (
+            command_re(r"point\s+final"),
+            spec(".", false, true, Kind::Stop),
+        ),
+        (
+            command_re(
+                r"(?:ouvrez|ouvrir|ouvre|ouvrons|ouvrent)\s+(?:les\s+|des\s+)?guillemets?|guillemets?\s+ouvrants?|début\s+de\s+(?:la\s+)?citation",
+            ),
             spec("«", true, true, Kind::Open),
         ),
         (
-            command_re(r"(?:fermez|fermer|ferme|fermons|ferment)\s+(?:les\s+|des\s+)?guillemets?|guillemets?\s+fermants?|fin\s+des?\s+guillemets|fin\s+de\s+(?:la\s+)?citation"),
+            command_re(
+                r"(?:fermez|fermer|ferme|fermons|ferment)\s+(?:les\s+|des\s+)?guillemets?|guillemets?\s+fermants?|fin\s+des?\s+guillemets|fin\s+de\s+(?:la\s+)?citation",
+            ),
             spec("»", true, true, Kind::Close),
         ),
-        (command_re(r"(?:ouvrez|ouvrir|ouvre|ouvrons)\s+(?:la\s+|une\s+)?parenthèses?"), spec("(", true, false, Kind::Open)),
-        (command_re(r"(?:fermez|fermer|ferme|fermons)\s+(?:la\s+)?parenthèses?"), spec(")", false, true, Kind::Close)),
+        (
+            command_re(r"(?:ouvrez|ouvrir|ouvre|ouvrons)\s+(?:la\s+|une\s+)?parenthèses?"),
+            spec("(", true, false, Kind::Open),
+        ),
+        (
+            command_re(r"(?:fermez|fermer|ferme|fermons)\s+(?:la\s+)?parenthèses?"),
+            spec(")", false, true, Kind::Close),
+        ),
     ]
 });
 
 /// Commandes ambiguës : on vérifie le mot qui précède avant de remplacer.
 static GUARDED: Lazy<Vec<(Regex, Spec)>> = Lazy::new(|| {
     vec![
-        (guarded_re(r"\bdeux[\s-]points\b|\b2\s+points\b"), spec(":", true, true, Kind::Weak)),
-        (guarded_re(r"\bvirgule\b"), spec(",", false, true, Kind::Weak)),
-        (guarded_re(r"\btiret\b"), spec("–", true, true, Kind::Neutral)),
-        (guarded_re(r"\btrait\s+d'union\b"), spec("-", false, false, Kind::Neutral)),
+        (
+            guarded_re(r"\bdeux[\s-]points\b|\b2\s+points\b"),
+            spec(":", true, true, Kind::Weak),
+        ),
+        (
+            guarded_re(r"\bvirgule\b"),
+            spec(",", false, true, Kind::Weak),
+        ),
+        (
+            guarded_re(r"\btiret\b"),
+            spec("–", true, true, Kind::Neutral),
+        ),
+        (
+            guarded_re(r"\btrait\s+d'union\b"),
+            spec("-", false, false, Kind::Neutral),
+        ),
     ]
 });
 
@@ -390,16 +479,31 @@ pub fn apply_fr_with(text: &str, rules: &Rules) -> String {
     let mut s = text.to_string();
 
     // Signes personnels d'abord (prioritaires), les plus longs en premier.
-    let mut custom: Vec<&CustomMark> = rules.custom.iter().filter(|m| !m.spoken.trim().is_empty() && !m.sign.is_empty()).collect();
+    let mut custom: Vec<&CustomMark> = rules
+        .custom
+        .iter()
+        .filter(|m| !m.spoken.trim().is_empty() && !m.sign.is_empty())
+        .collect();
     custom.sort_by_key(|m| std::cmp::Reverse(m.spoken.trim().chars().count()));
     for m in custom {
-        let words = m.spoken.split_whitespace().map(regex::escape).collect::<Vec<_>>().join(r"\s+");
-        let Ok(re) = Regex::new(&format!(r"(?i){AROUND}\b(?:{}){AROUND}", apos(&words))) else { continue };
+        let words = m
+            .spoken
+            .split_whitespace()
+            .map(regex::escape)
+            .collect::<Vec<_>>()
+            .join(r"\s+");
+        let Ok(re) = Regex::new(&format!(r"(?i){AROUND}\b(?:{}){AROUND}", apos(&words))) else {
+            continue;
+        };
         let sp = spec_for_sign(&m.sign);
-        s = re.replace_all(&s, |_: &Captures| put(&mut marks, &sp)).into_owned();
+        s = re
+            .replace_all(&s, |_: &Captures| put(&mut marks, &sp))
+            .into_owned();
     }
     for (re, sp) in COMMANDS.iter() {
-        s = re.replace_all(&s, |_: &Captures| put(&mut marks, sp)).into_owned();
+        s = re
+            .replace_all(&s, |_: &Captures| put(&mut marks, sp))
+            .into_owned();
     }
     for (re, sp) in GUARDED.iter() {
         s = re
@@ -421,8 +525,11 @@ pub fn apply_fr_with(text: &str, rules: &Rules) -> String {
             let next = c.name("next").map_or("", |m| m.as_str());
             // Whisper isole par des virgules un mot prononcé comme une commande (« reçu, point, est-ce »).
             let start = c.get(0).map_or(0, |m| m.start());
-            let after_mark = before_lone[..start].trim_end_matches(|ch: char| ch.is_ascii_digit()).ends_with(SENTINEL);
-            let isolated = (after_mark || c["before"].contains([',', '.'])) && c["after"].contains([',', '.']);
+            let after_mark = before_lone[..start]
+                .trim_end_matches(|ch: char| ch.is_ascii_digit())
+                .ends_with(SENTINEL);
+            let isolated =
+                (after_mark || c["before"].contains([',', '.'])) && c["after"].contains([',', '.']);
             let boundary = next.is_empty()
                 || next == "\n"
                 || next.starts_with(SENTINEL)
@@ -465,7 +572,9 @@ fn lowercase_vocabulary(text: &str) -> std::collections::HashSet<String> {
 fn is_common(word: &str, lower_words: &std::collections::HashSet<String>) -> bool {
     let core = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’');
     let mut chars = core.chars();
-    let Some(first) = chars.next() else { return false };
+    let Some(first) = chars.next() else {
+        return false;
+    };
     if !first.is_uppercase() {
         return false;
     }
@@ -485,7 +594,9 @@ fn is_common(word: &str, lower_words: &std::collections::HashSet<String>) -> boo
     {
         return COMMON_WORDS.contains(head) || lower_words.contains(head);
     }
-    FUNCTION_WORD.is_match(core) || COMMON_WORDS.contains(lower.as_str()) || lower_words.contains(&lower)
+    FUNCTION_WORD.is_match(core)
+        || COMMON_WORDS.contains(lower.as_str())
+        || lower_words.contains(&lower)
 }
 
 /// Point ou signe de Whisper collé au mot, à retirer quand seule la ponctuation dictée compte.
@@ -497,7 +608,9 @@ fn strip_whisper_mark(token: &str) -> (String, bool) {
     }
     let removed = &token[core_end.len()..];
     let bare = core_end.rsplit(['\'', '’']).next().unwrap_or(core_end);
-    let bare = bare.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let bare = bare
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
     // « M. », « art. », « etc. » : le point fait partie du mot (on retire seulement le reste).
     if removed.starts_with('.') && ABBREVIATIONS.contains(bare.as_str()) {
         return (format!("{core_end}."), false);
@@ -507,7 +620,13 @@ fn strip_whisper_mark(token: &str) -> (String, bool) {
 }
 
 /// Recompose le texte : signes collés au bon mot, espaces françaises, majuscules en début de phrase.
-fn compose(s: &str, marks: &[Spec], rules: &Rules, strip_whisper: bool, lower_words: &std::collections::HashSet<String>) -> String {
+fn compose(
+    s: &str,
+    marks: &[Spec],
+    rules: &Rules,
+    strip_whisper: bool,
+    lower_words: &std::collections::HashSet<String>,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut capitalize = true;
     let mut lower_next = false;
@@ -515,9 +634,14 @@ fn compose(s: &str, marks: &[Spec], rules: &Rules, strip_whisper: bool, lower_wo
     let mut glue_next = false;
     for token in s.split(' ').filter(|t| !t.is_empty()) {
         if let Some(idx) = token.strip_prefix(SENTINEL) {
-            let Some(mark) = marks.get(idx.parse::<usize>().unwrap_or(usize::MAX)) else { continue };
+            let Some(mark) = marks.get(idx.parse::<usize>().unwrap_or(usize::MAX)) else {
+                continue;
+            };
             while out.ends_with(' ')
-                || (!prev_mark && out.ends_with([',', '.']) && !matches!(mark.kind, Kind::Open) && !ends_with_abbreviation(&out))
+                || (!prev_mark
+                    && out.ends_with([',', '.'])
+                    && !matches!(mark.kind, Kind::Open)
+                    && !ends_with_abbreviation(&out))
             {
                 out.pop();
             }
@@ -532,14 +656,19 @@ fn compose(s: &str, marks: &[Spec], rules: &Rules, strip_whisper: bool, lower_wo
                 _ => false,
             };
             lower_next = matches!(mark.kind, Kind::Weak | Kind::Open | Kind::Close)
-                || (matches!(mark.kind, Kind::Newline { period: false }) && !rules.capitalize_after_newline);
+                || (matches!(mark.kind, Kind::Newline { period: false })
+                    && !rules.capitalize_after_newline);
             glue_next = !mark.space_after;
             prev_mark = true;
             continue;
         }
         // Ponctuation de Whisper : seule sur son jeton (« ? ») ou collée au mot (« point. »).
         let whisper_weak = strip_whisper && token.ends_with([',', ';', ':']);
-        let (token, whisper_stop) = if strip_whisper { strip_whisper_mark(token) } else { (token.to_string(), false) };
+        let (token, whisper_stop) = if strip_whisper {
+            strip_whisper_mark(token)
+        } else {
+            (token.to_string(), false)
+        };
         if token.is_empty() || !token.chars().any(char::is_alphanumeric) && strip_whisper {
             if (whisper_stop || (rules.lowercase_after_comma && whisper_weak)) && !prev_mark {
                 lower_next = true;
@@ -549,7 +678,13 @@ fn compose(s: &str, marks: &[Spec], rules: &Rules, strip_whisper: bool, lower_wo
         let comma_rule = rules.lowercase_after_comma;
         let word = if capitalize {
             upper_first(&token)
-        } else if lower_next && (if comma_rule { is_common(&token, lower_words) } else { FUNCTION_WORD.is_match(token.trim_end_matches([',', '.', ';', ':', '!', '?'])) }) {
+        } else if lower_next
+            && (if comma_rule {
+                is_common(&token, lower_words)
+            } else {
+                FUNCTION_WORD.is_match(token.trim_end_matches([',', '.', ';', ':', '!', '?']))
+            })
+        {
             lower_first(&token)
         } else {
             token.clone()
@@ -575,13 +710,19 @@ fn compose(s: &str, marks: &[Spec], rules: &Rules, strip_whisper: bool, lower_wo
 }
 
 fn is_abbreviation(word_without_point: &str) -> bool {
-    let w = word_without_point.rsplit(['\'', '’']).next().unwrap_or(word_without_point);
-    let w = w.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let w = word_without_point
+        .rsplit(['\'', '’'])
+        .next()
+        .unwrap_or(word_without_point);
+    let w = w
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
     ABBREVIATIONS.contains(w.as_str())
 }
 
 fn ends_with_abbreviation(out: &str) -> bool {
-    out.strip_suffix('.').is_some_and(|rest| is_abbreviation(rest.rsplit([' ', '\n']).next().unwrap_or("")))
+    out.strip_suffix('.')
+        .is_some_and(|rest| is_abbreviation(rest.rsplit([' ', '\n']).next().unwrap_or("")))
 }
 
 /// Whisper invente souvent « … » sur le silence du relâchement : retiré s'il n'a pas été dicté.
@@ -601,18 +742,23 @@ fn drop_trailing_ellipsis(out: &str, marks: &[Spec]) -> String {
 
 fn upper_first(w: &str) -> String {
     let mut c = w.chars();
-    c.next().map_or_else(String::new, |f| f.to_uppercase().collect::<String>() + c.as_str())
+    c.next().map_or_else(String::new, |f| {
+        f.to_uppercase().collect::<String>() + c.as_str()
+    })
 }
 
 fn lower_first(w: &str) -> String {
     let mut c = w.chars();
-    c.next().map_or_else(String::new, |f| f.to_lowercase().collect::<String>() + c.as_str())
+    c.next().map_or_else(String::new, |f| {
+        f.to_lowercase().collect::<String>() + c.as_str()
+    })
 }
 
 static SPACE_BEFORE_NEWLINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[ \t]+\n").expect("motif"));
 static SPACE_AFTER_NEWLINE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n[ \t]+").expect("motif"));
 static MANY_NEWLINES: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").expect("motif"));
-static DOUBLE_MARK: Lazy<Regex> = Lazy::new(|| Regex::new(r"([,;:?!])[ ]?[.,]|(\.)[ ]?,").expect("motif"));
+static DOUBLE_MARK: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"([,;:?!])[ ]?[.,]|(\.)[ ]?,").expect("motif"));
 static DOUBLE_SPACE: Lazy<Regex> = Lazy::new(|| Regex::new(r" {2,}").expect("motif"));
 
 fn tidy(s: &str) -> String {
@@ -632,9 +778,15 @@ mod tests {
     fn dictee_naturelle_intacte() {
         let t = "Je vous propose de caler un point jeudi à 14h. Pouvez-vous me confirmer votre disponibilité ?";
         assert_eq!(apply_fr(t), t);
-        assert_eq!(apply_fr("Du point de vue du client, c'est réglé."), "Du point de vue du client, c'est réglé.");
+        assert_eq!(
+            apply_fr("Du point de vue du client, c'est réglé."),
+            "Du point de vue du client, c'est réglé."
+        );
         // « Si je dicte » : sans signe dicté, la ponctuation de Whisper reste.
-        let when = Rules { whisper_punctuation: WhisperPunctuation::IgnoreWhenDictated, ..Rules::default() };
+        let when = Rules {
+            whisper_punctuation: WhisperPunctuation::IgnoreWhenDictated,
+            ..Rules::default()
+        };
         assert_eq!(apply_fr_with(t, &when), t);
         // Par défaut (« toujours ») : seule la ponctuation dictée est écrite.
         assert_eq!(
@@ -646,7 +798,9 @@ mod tests {
     #[test]
     fn commandes_entourees_par_whisper() {
         assert_eq!(
-            apply_fr("Maître virgule, je vous prie de trouver ci-joint mes conclusions. Point à la ligne, je reste à votre disposition. Point."),
+            apply_fr(
+                "Maître virgule, je vous prie de trouver ci-joint mes conclusions. Point à la ligne, je reste à votre disposition. Point."
+            ),
             "Maître, je vous prie de trouver ci-joint mes conclusions.\nJe reste à votre disposition."
         );
     }
@@ -654,7 +808,9 @@ mod tests {
     #[test]
     fn deux_points_et_ligne() {
         assert_eq!(
-            apply_fr("Objet deux points affaire Durand contre Martin à la ligne Monsieur le Président virgule nous sollicitons un renvoi point"),
+            apply_fr(
+                "Objet deux points affaire Durand contre Martin à la ligne Monsieur le Président virgule nous sollicitons un renvoi point"
+            ),
             "Objet : affaire Durand contre Martin\nMonsieur le Président, nous sollicitons un renvoi."
         );
     }
@@ -662,41 +818,63 @@ mod tests {
     #[test]
     fn guillemets_parentheses_question() {
         assert_eq!(
-            apply_fr("Le client soutient, ouvrez les guillemets, qu'il n'a jamais reçu la mise en demeure, fermez les guillemets. Point. Est-ce exact point d'interrogation."),
+            apply_fr(
+                "Le client soutient, ouvrez les guillemets, qu'il n'a jamais reçu la mise en demeure, fermez les guillemets. Point. Est-ce exact point d'interrogation."
+            ),
             "Le client soutient « qu'il n'a jamais reçu la mise en demeure ». Est-ce exact ?"
         );
         assert_eq!(
-            apply_fr("Nous contestons le montant ouvrez la parenthèse soit 15 000 euros. Fermez la parenthèse point virgule. La demande est mal fondée point"),
+            apply_fr(
+                "Nous contestons le montant ouvrez la parenthèse soit 15 000 euros. Fermez la parenthèse point virgule. La demande est mal fondée point"
+            ),
             "Nous contestons le montant (soit 15 000 euros) ; la demande est mal fondée."
         );
     }
 
     #[test]
     fn mots_gardes() {
-        assert_eq!(apply_fr("La virgule est mal placée."), "La virgule est mal placée.");
-        assert_eq!(apply_fr("Il reste les deux points évoqués hier."), "Il reste les deux points évoqués hier.");
-        assert_eq!(apply_fr("Faisons le point. Ensuite on verra."), "Faisons le point. Ensuite on verra.");
+        assert_eq!(
+            apply_fr("La virgule est mal placée."),
+            "La virgule est mal placée."
+        );
+        assert_eq!(
+            apply_fr("Il reste les deux points évoqués hier."),
+            "Il reste les deux points évoqués hier."
+        );
+        assert_eq!(
+            apply_fr("Faisons le point. Ensuite on verra."),
+            "Faisons le point. Ensuite on verra."
+        );
         assert_eq!(apply_fr("Ajoutez un tiret ici."), "Ajoutez un tiret ici.");
     }
 
     #[test]
     fn commandes_isolees_par_des_virgules() {
         assert_eq!(
-            apply_fr("Le montant, fermez la parenthèse, point, virgule, la demande est mal fondée, point."),
+            apply_fr(
+                "Le montant, fermez la parenthèse, point, virgule, la demande est mal fondée, point."
+            ),
             "Le montant) ; la demande est mal fondée."
         );
         assert_eq!(
-            apply_fr("qu'il n'a jamais reçu la mise en demeure, fermez les guillemets, point, est-ce exact, point d'interrogation."),
+            apply_fr(
+                "qu'il n'a jamais reçu la mise en demeure, fermez les guillemets, point, est-ce exact, point d'interrogation."
+            ),
             "Qu'il n'a jamais reçu la mise en demeure ». Est-ce exact ?"
         );
-        assert_eq!(apply_fr("On fait le point, puis on avance."), "On fait le point, puis on avance.");
+        assert_eq!(
+            apply_fr("On fait le point, puis on avance."),
+            "On fait le point, puis on avance."
+        );
     }
 
     /// Whisper termine souvent un segment par « Point. » et commence le suivant par « À la ligne ».
     #[test]
     fn point_puis_a_la_ligne_separes_par_un_point() {
         assert_eq!(
-            apply_fr("Je vous écris au sujet du dossier Durand. Point. À la ligne, je reste à votre disposition."),
+            apply_fr(
+                "Je vous écris au sujet du dossier Durand. Point. À la ligne, je reste à votre disposition."
+            ),
             "Je vous écris au sujet du dossier Durand.\nJe reste à votre disposition."
         );
     }
@@ -722,14 +900,20 @@ mod tests {
             apply_fr("Je reste à votre disposition. Point, nouveau paragraphe. Veuillez agréer"),
             "Je reste à votre disposition.\n\nVeuillez agréer"
         );
-        assert_eq!(apply_fr("C'est noté point nouvelle ligne merci"), "C'est noté.\nMerci");
+        assert_eq!(
+            apply_fr("C'est noté point nouvelle ligne merci"),
+            "C'est noté.\nMerci"
+        );
     }
 
     #[test]
     fn points_de_suspension_singulier_ou_pluriel() {
         assert_eq!(apply_fr("Et alors points de suspension"), "Et alors…");
         assert_eq!(apply_fr("Et alors, point de suspension."), "Et alors…");
-        assert_eq!(apply_fr("Il hésite trois petits points puis signe point"), "Il hésite… puis signe.");
+        assert_eq!(
+            apply_fr("Il hésite trois petits points puis signe point"),
+            "Il hésite… puis signe."
+        );
     }
 
     #[test]
@@ -738,22 +922,46 @@ mod tests {
             apply_fr("Il écrit guillemets ouvrants bon pour accord guillemets fermants point"),
             "Il écrit « bon pour accord »."
         );
-        assert_eq!(apply_fr("Est-ce exact point d’interrogation"), "Est-ce exact ?");
-        assert_eq!(apply_fr("Il dit ouvrir guillemets oui fin des guillemets"), "Il dit « oui »");
+        assert_eq!(
+            apply_fr("Est-ce exact point d’interrogation"),
+            "Est-ce exact ?"
+        );
+        assert_eq!(
+            apply_fr("Il dit ouvrir guillemets oui fin des guillemets"),
+            "Il dit « oui »"
+        );
     }
 
     #[test]
     fn signes_personnels() {
-        let rules = Rules { whisper_punctuation: WhisperPunctuation::Keep, ..Rules::default() };
-        assert_eq!(apply_fr_with("Cabinet Durand esperluette associés", &rules), "Cabinet Durand & associés");
-        assert_eq!(apply_fr_with("Écrivez à contact arobase lx point legal", &rules), "Écrivez à contact@lx point legal");
-        assert_eq!(apply_fr_with("Les pièces une barre oblique deux", &rules), "Les pièces une/deux");
+        let rules = Rules {
+            whisper_punctuation: WhisperPunctuation::Keep,
+            ..Rules::default()
+        };
+        assert_eq!(
+            apply_fr_with("Cabinet Durand esperluette associés", &rules),
+            "Cabinet Durand & associés"
+        );
+        assert_eq!(
+            apply_fr_with("Écrivez à contact arobase lx point legal", &rules),
+            "Écrivez à contact@lx point legal"
+        );
+        assert_eq!(
+            apply_fr_with("Les pièces une barre oblique deux", &rules),
+            "Les pièces une/deux"
+        );
         let custom = Rules {
-            custom: vec![CustomMark { spoken: "point virgule".into(), sign: "§".into() }],
+            custom: vec![CustomMark {
+                spoken: "point virgule".into(),
+                sign: "§".into(),
+            }],
             ..Rules::legacy()
         };
         // Signe personnel prioritaire sur la table intégrée.
-        assert_eq!(apply_fr_with("Voir point virgule douze", &custom), "Voir § douze");
+        assert_eq!(
+            apply_fr_with("Voir point virgule douze", &custom),
+            "Voir § douze"
+        );
     }
 
     /// « Majuscule après une virgule dès lors qu'il y a eu une pause » : Whisper repart en majuscule.
@@ -761,34 +969,73 @@ mod tests {
     fn pas_de_majuscule_apres_une_virgule() {
         let rules = Rules::default();
         assert_eq!(
-            apply_fr_with("Maître virgule. Veuillez trouver ci-joint mes conclusions point", &rules),
+            apply_fr_with(
+                "Maître virgule. Veuillez trouver ci-joint mes conclusions point",
+                &rules
+            ),
             "Maître, veuillez trouver ci-joint mes conclusions."
         );
         assert_eq!(
-            apply_fr_with("En conséquence point-virgule. Nous sollicitons le renvoi point", &rules),
+            apply_fr_with(
+                "En conséquence point-virgule. Nous sollicitons le renvoi point",
+                &rules
+            ),
             "En conséquence ; nous sollicitons le renvoi."
         );
         // Sans signe dicté : la virgule de Whisper suivie d'une majuscule.
-        let when = Rules { whisper_punctuation: WhisperPunctuation::IgnoreWhenDictated, ..Rules::default() };
-        assert_eq!(apply_fr_with("Bonjour, Veuillez noter que, Il est absent.", &when), "Bonjour, veuillez noter que, il est absent.");
+        let when = Rules {
+            whisper_punctuation: WhisperPunctuation::IgnoreWhenDictated,
+            ..Rules::default()
+        };
+        assert_eq!(
+            apply_fr_with("Bonjour, Veuillez noter que, Il est absent.", &when),
+            "Bonjour, veuillez noter que, il est absent."
+        );
         // Par défaut : les virgules de Whisper partent, et leur majuscule avec.
-        assert_eq!(apply_fr_with("Bonjour, Veuillez noter que, Il est absent.", &rules), "Bonjour veuillez noter que il est absent");
+        assert_eq!(
+            apply_fr_with("Bonjour, Veuillez noter que, Il est absent.", &rules),
+            "Bonjour veuillez noter que il est absent"
+        );
         // Nom propre probable : gardé.
-        assert_eq!(apply_fr_with("Bonjour virgule Durand point", &rules), "Bonjour, Durand.");
-        assert_eq!(apply_fr_with("Objet deux points RGPD point", &rules), "Objet : RGPD.");
+        assert_eq!(
+            apply_fr_with("Bonjour virgule Durand point", &rules),
+            "Bonjour, Durand."
+        );
+        assert_eq!(
+            apply_fr_with("Objet deux points RGPD point", &rules),
+            "Objet : RGPD."
+        );
         // Règle désactivée : seuls les mots-outils sont remis en minuscule (comportement 0.1.x).
-        let off = Rules { lowercase_after_comma: false, ..rules };
-        assert_eq!(apply_fr_with("Maître virgule. Veuillez noter point", &off), "Maître, Veuillez noter.");
+        let off = Rules {
+            lowercase_after_comma: false,
+            ..rules
+        };
+        assert_eq!(
+            apply_fr_with("Maître virgule. Veuillez noter point", &off),
+            "Maître, Veuillez noter."
+        );
     }
 
     #[test]
     fn majuscule_apres_retour_a_la_ligne_reglable() {
         let on = Rules::default();
-        assert_eq!(apply_fr_with("Bonjour virgule à la ligne je vous écris point", &on), "Bonjour,\nJe vous écris.");
-        let off = Rules { capitalize_after_newline: false, ..Rules::default() };
-        assert_eq!(apply_fr_with("Bonjour virgule à la ligne je vous écris point", &off), "Bonjour,\nje vous écris.");
+        assert_eq!(
+            apply_fr_with("Bonjour virgule à la ligne je vous écris point", &on),
+            "Bonjour,\nJe vous écris."
+        );
+        let off = Rules {
+            capitalize_after_newline: false,
+            ..Rules::default()
+        };
+        assert_eq!(
+            apply_fr_with("Bonjour virgule à la ligne je vous écris point", &off),
+            "Bonjour,\nje vous écris."
+        );
         // Après « point à la ligne », la majuscule reste : c'est une nouvelle phrase.
-        assert_eq!(apply_fr_with("Merci point à la ligne je reste à votre disposition", &off), "Merci.\nJe reste à votre disposition");
+        assert_eq!(
+            apply_fr_with("Merci point à la ligne je reste à votre disposition", &off),
+            "Merci.\nJe reste à votre disposition"
+        );
     }
 
     /// « Les modèles ajoutent de la ponctuation non demandée » : seule la ponctuation dictée compte.
@@ -796,33 +1043,66 @@ mod tests {
     fn ponctuation_de_whisper_ignoree_quand_on_dicte() {
         let rules = Rules::default();
         assert_eq!(
-            apply_fr_with("Je vous écris. Au sujet du dossier Durand virgule que nous suivons. Point.", &rules),
+            apply_fr_with(
+                "Je vous écris. Au sujet du dossier Durand virgule que nous suivons. Point.",
+                &rules
+            ),
             "Je vous écris au sujet du dossier Durand, que nous suivons."
         );
         // Abréviations et nombres intacts.
         assert_eq!(
-            apply_fr_with("M. Durand demande 1 500,50 euros au titre de l'art. 700 point", &rules),
+            apply_fr_with(
+                "M. Durand demande 1 500,50 euros au titre de l'art. 700 point",
+                &rules
+            ),
             "M. Durand demande 1 500,50 euros au titre de l'art. 700."
         );
         // Point d'interrogation non dicté : retiré.
-        assert_eq!(apply_fr_with("Pouvez-vous confirmer ? Merci virgule cordialement", &rules), "Pouvez-vous confirmer merci, cordialement");
+        assert_eq!(
+            apply_fr_with("Pouvez-vous confirmer ? Merci virgule cordialement", &rules),
+            "Pouvez-vous confirmer merci, cordialement"
+        );
         // « Toujours ignorer » : même sans signe dicté.
-        let always = Rules { whisper_punctuation: WhisperPunctuation::Ignore, ..Rules::default() };
-        assert_eq!(apply_fr_with("Je vous écris. Au sujet du dossier.", &always), "Je vous écris au sujet du dossier");
+        let always = Rules {
+            whisper_punctuation: WhisperPunctuation::Ignore,
+            ..Rules::default()
+        };
+        assert_eq!(
+            apply_fr_with("Je vous écris. Au sujet du dossier.", &always),
+            "Je vous écris au sujet du dossier"
+        );
         // « Garder » : comportement 0.1.x.
-        let keep = Rules { whisper_punctuation: WhisperPunctuation::Keep, ..Rules::default() };
-        assert_eq!(apply_fr_with("Je vous écris. Au sujet virgule du dossier", &keep), "Je vous écris. Au sujet, du dossier");
+        let keep = Rules {
+            whisper_punctuation: WhisperPunctuation::Keep,
+            ..Rules::default()
+        };
+        assert_eq!(
+            apply_fr_with("Je vous écris. Au sujet virgule du dossier", &keep),
+            "Je vous écris. Au sujet, du dossier"
+        );
     }
 
     #[test]
     fn points_de_suspension_inventes_au_relachement() {
         let rules = Rules::default();
-        assert_eq!(apply_fr_with("Je vous confirme notre accord...", &rules), "Je vous confirme notre accord");
-        assert_eq!(apply_fr_with("Je vous confirme notre accord…", &rules), "Je vous confirme notre accord");
+        assert_eq!(
+            apply_fr_with("Je vous confirme notre accord...", &rules),
+            "Je vous confirme notre accord"
+        );
+        assert_eq!(
+            apply_fr_with("Je vous confirme notre accord…", &rules),
+            "Je vous confirme notre accord"
+        );
         // Dictés : gardés.
-        assert_eq!(apply_fr_with("Et alors points de suspension", &rules), "Et alors…");
+        assert_eq!(
+            apply_fr_with("Et alors points de suspension", &rules),
+            "Et alors…"
+        );
         // Règle « garder » : rien ne change.
-        assert_eq!(apply_fr("Je vous confirme notre accord..."), "Je vous confirme notre accord...");
+        assert_eq!(
+            apply_fr("Je vous confirme notre accord..."),
+            "Je vous confirme notre accord..."
+        );
     }
 
     #[test]
@@ -832,8 +1112,14 @@ mod tests {
             capitalize_after_newline: false,
             lowercase_after_comma: true,
             custom: vec![
-                CustomMark { spoken: "esperluette".into(), sign: "&".into() },
-                CustomMark { spoken: "saut de page".into(), sign: "\n\n\n".into() },
+                CustomMark {
+                    spoken: "esperluette".into(),
+                    sign: "&".into(),
+                },
+                CustomMark {
+                    spoken: "saut de page".into(),
+                    sign: "\n\n\n".into(),
+                },
             ],
         };
         let file = rules.to_file();
@@ -844,13 +1130,38 @@ mod tests {
 
     #[test]
     fn fichier_d_instructions_souple_et_erreurs() {
-        let r = Rules::from_file("[Règles]\nMajuscule après un retour à la ligne = NON\n[signes]\nparagraphe = §\n").unwrap();
+        let r = Rules::from_file(
+            "[Règles]\nMajuscule après un retour à la ligne = NON\n[signes]\nparagraphe = §\n",
+        )
+        .unwrap();
         assert!(!r.capitalize_after_newline);
         assert!(r.lowercase_after_comma, "règle absente : valeur par défaut");
-        assert_eq!(r.custom, vec![CustomMark { spoken: "paragraphe".into(), sign: "§".into() }]);
-        assert!(Rules::from_file("esperluette = &").unwrap_err().contains("ligne 1"));
-        assert!(Rules::from_file("[règles]\nmajuscule après un retour à la ligne = peut-être").unwrap_err().contains("oui"));
-        assert!(Rules::from_file("[autre]").unwrap_err().contains("section inconnue"));
-        assert!(Rules::from_file("[signes]\nsans signe").unwrap_err().contains("ligne 2"));
+        assert_eq!(
+            r.custom,
+            vec![CustomMark {
+                spoken: "paragraphe".into(),
+                sign: "§".into()
+            }]
+        );
+        assert!(
+            Rules::from_file("esperluette = &")
+                .unwrap_err()
+                .contains("ligne 1")
+        );
+        assert!(
+            Rules::from_file("[règles]\nmajuscule après un retour à la ligne = peut-être")
+                .unwrap_err()
+                .contains("oui")
+        );
+        assert!(
+            Rules::from_file("[autre]")
+                .unwrap_err()
+                .contains("section inconnue")
+        );
+        assert!(
+            Rules::from_file("[signes]\nsans signe")
+                .unwrap_err()
+                .contains("ligne 2")
+        );
     }
 }

@@ -1,5 +1,20 @@
 # Historique des versions
 
+## 0.1.11 — 1er décembre 2026
+
+- Linux Wayland, collage dans KMail et KWrite : la vraie cause est trouvée. Sous KDE, KWin donnait le focus
+  à la pastille à son affichage (la demande « non focalisable » est ignorée sous Wayland), et le Ctrl+V
+  partait dans la pastille, invisible, au lieu de l'application. Cela valait pour le portail comme pour
+  ydotool. Désormais :
+  - la pastille n'est plus affichée sous Wayland (Réglages › Général › Pastille pendant la dictée :
+    automatique, toujours, jamais). L'état reste visible dans l'icône de la barre système, et les erreurs
+    (« Rien entendu »…) passent par une notification du bureau, qui ne prend pas le focus ;
+  - sur tous les systèmes, la pastille est masquée avant le collage, et non plus après ;
+  - nouveau réglage « Délai avant collage » (automatique, aucun, 0,3 à 1,5 s). En automatique : 300 ms
+    quand la pastille vient d'être masquée sous Wayland, rien ailleurs.
+- Réglages scindés en deux pages : « Langue » (langue parlée, ponctuation, textes courts, vocabulaire,
+  corrections) et « Réglages » (application). Aussi dans le menu de l'icône : « Langue et vocabulaire ».
+
 ## 0.1.10 — 30 novembre 2026
 
 - Linux Wayland : outil de collage au choix dans Réglages › Insertion du texte (automatique, portail du

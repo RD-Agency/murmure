@@ -18,9 +18,9 @@
 
 use crate::engine::{self, TranscribeOptions};
 use parking_lot::Mutex;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// Taux d'échantillonnage de l'audio découpé (celui de Whisper).
@@ -83,7 +83,11 @@ impl SegmentConfig {
     /// moins de 30 s ne ferait qu'ajouter un appel ; on ne coupe donc qu'à 28 s, en remontant jusqu'à
     /// la plus longue pause des 8 dernières secondes.
     pub fn cpu() -> Self {
-        Self { min_segment: 28 * SAMPLE_RATE, search: 8 * SAMPLE_RATE, ..Self::default() }
+        Self {
+            min_segment: 28 * SAMPLE_RATE,
+            search: 8 * SAMPLE_RATE,
+            ..Self::default()
+        }
     }
 
     /// Règles adaptées au moteur : avec ou sans GPU.
@@ -235,7 +239,9 @@ impl Segmenter {
     /// Point de coupe forcée : milieu de la plus longue pause de la zone de recherche si elle dure
     /// au moins 150 ms (`true` : pas besoin de recouvrement), sinon trame la plus calme.
     fn quietest_point(&self) -> (usize, bool) {
-        let from = (self.start + self.cfg.max_segment).saturating_sub(self.cfg.search).max(self.start + self.overlap);
+        let from = (self.start + self.cfg.max_segment)
+            .saturating_sub(self.cfg.search)
+            .max(self.start + self.overlap);
         let zone: Vec<_> = self.frames.iter().filter(|f| f.0 >= from).collect();
         let (mut best_run, mut best_mid, mut run) = (0usize, 0usize, 0usize);
         for (i, f) in zone.iter().enumerate() {
@@ -257,7 +263,12 @@ impl Segmenter {
 
     /// Termine le segment courant en `cut` ; le suivant commence `overlap` échantillons plus tôt.
     fn cut(&mut self, cut: usize, overlap: usize) -> Segment {
-        let seg = Segment { start: self.start, end: cut, overlap: self.overlap, speech: self.speech };
+        let seg = Segment {
+            start: self.start,
+            end: cut,
+            overlap: self.overlap,
+            speech: self.speech,
+        };
         let next = cut.saturating_sub(overlap).max(self.start);
         self.start = next;
         self.overlap = cut - next;
@@ -268,7 +279,15 @@ impl Segmenter {
         if let Some(last) = self.frames.last()
             && !last.2
         {
-            self.silence_since = Some(self.frames.iter().rev().take_while(|f| !f.2).last().map_or(last.0, |f| f.0).max(next));
+            self.silence_since = Some(
+                self.frames
+                    .iter()
+                    .rev()
+                    .take_while(|f| !f.2)
+                    .last()
+                    .map_or(last.0, |f| f.0)
+                    .max(next),
+            );
         }
         seg
     }
@@ -281,7 +300,12 @@ impl Segmenter {
             self.speech = true;
         }
         self.pending.clear();
-        let seg = Segment { start: self.start, end: total, overlap: self.overlap, speech: self.speech };
+        let seg = Segment {
+            start: self.start,
+            end: total,
+            overlap: self.overlap,
+            speech: self.speech,
+        };
         self.start = total;
         self.overlap = 0;
         self.speech = false;
@@ -312,7 +336,10 @@ pub fn transcribe_segments(
 ) -> Result<String, String> {
     let mut text = Transcript::default();
     for seg in segments.iter().filter(|s| s.speech) {
-        let part = transcribe(&samples[seg.start..seg.end.min(samples.len())], &text.options(opts))?;
+        let part = transcribe(
+            &samples[seg.start..seg.end.min(samples.len())],
+            &text.options(opts),
+        )?;
         text.push(&part, seg.overlap > 0);
     }
     Ok(text.into_text())
@@ -338,7 +365,10 @@ impl Transcript {
             (None, false) => Some(tail.to_string()),
             (Some(p), false) => Some(format!("{p} {tail}")),
         };
-        TranscribeOptions { language: base.language.clone(), initial_prompt }
+        TranscribeOptions {
+            language: base.language.clone(),
+            initial_prompt,
+        }
     }
 
     pub fn as_str(&self) -> &str {
@@ -355,7 +385,12 @@ pub fn prompt_tail(text: &str, max_words: usize) -> &str {
     let text = text.trim_end();
     let mut count = 0;
     let mut start = text.len();
-    for (i, _) in text.match_indices(char::is_whitespace).collect::<Vec<_>>().into_iter().rev() {
+    for (i, _) in text
+        .match_indices(char::is_whitespace)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
         if !text[i + 1..start].is_empty() {
             count += 1;
             if count == max_words {
@@ -378,10 +413,11 @@ fn norm(word: &str) -> String {
 
 /// Mots-outils que Whisper capitalise au début d'un segment comme en début de phrase.
 const LOWER_AFTER_JOIN: &[&str] = &[
-    "je", "j'", "nous", "vous", "il", "elle", "ils", "elles", "on", "le", "la", "les", "l'", "un", "une", "des",
-    "de", "du", "d'", "que", "qu'", "qui", "et", "mais", "ou", "donc", "car", "ce", "c'", "cette", "ces", "en",
-    "dans", "pour", "par", "sur", "avec", "sans", "si", "puis", "à", "au", "aux", "est", "sont", "mon", "ma",
-    "mes", "son", "sa", "ses", "notre", "nos", "votre", "vos", "leur", "leurs", "ne", "n'", "y", "se", "s'",
+    "je", "j'", "nous", "vous", "il", "elle", "ils", "elles", "on", "le", "la", "les", "l'", "un",
+    "une", "des", "de", "du", "d'", "que", "qu'", "qui", "et", "mais", "ou", "donc", "car", "ce",
+    "c'", "cette", "ces", "en", "dans", "pour", "par", "sur", "avec", "sans", "si", "puis", "à",
+    "au", "aux", "est", "sont", "mon", "ma", "mes", "son", "sa", "ses", "notre", "nos", "votre",
+    "vos", "leur", "leurs", "ne", "n'", "y", "se", "s'",
 ];
 
 /// Assemble le texte de deux segments consécutifs. Après une coupe forcée (`overlap`), les mots
@@ -417,7 +453,11 @@ pub fn join(prev: &str, next: &str, overlap: bool) -> String {
         }
         if !ends_sentence(last) {
             let lower = first.to_lowercase();
-            if LOWER_AFTER_JOIN.iter().any(|w| lower == *w || lower.trim_end_matches([',', '.']) == *w || (w.ends_with('\'') && lower.starts_with(w))) {
+            if LOWER_AFTER_JOIN.iter().any(|w| {
+                lower == *w
+                    || lower.trim_end_matches([',', '.']) == *w
+                    || (w.ends_with('\'') && lower.starts_with(w))
+            }) {
                 first = lower_first(&first);
             }
         }
@@ -429,7 +469,9 @@ pub fn join(prev: &str, next: &str, overlap: bool) -> String {
 
 fn lower_first(w: &str) -> String {
     let mut c = w.chars();
-    c.next().map_or_else(String::new, |f| f.to_lowercase().collect::<String>() + c.as_str())
+    c.next().map_or_else(String::new, |f| {
+        f.to_lowercase().collect::<String>() + c.as_str()
+    })
 }
 
 /// Recouvrement entre la fin de `prev` et le début de `next` : `(k, j, i)` = `k` mots identiques,
@@ -466,8 +508,8 @@ fn find_overlap(prev: &[&str], next: &[&str]) -> Option<(usize, usize, usize)> {
 }
 
 /// Transcription d'un segment pendant l'enregistrement : audio, options, drapeau d'annulation.
-pub type SegmentFn =
-    dyn FnMut(&[f32], &TranscribeOptions, &Arc<AtomicBool>) -> Result<engine::Transcript, String> + Send;
+pub type SegmentFn = dyn FnMut(&[f32], &TranscribeOptions, &Arc<AtomicBool>) -> Result<engine::Transcript, String>
+    + Send;
 
 /// Rappel facultatif : texte brut assemblé après chaque segment transcrit (affichage en direct).
 pub type PartialFn = dyn FnMut(&str) + Send;
@@ -503,7 +545,13 @@ impl Feeder {
         if let Some(tx) = &self.jobs {
             let end = seg.end.min(audio.len());
             let samples = audio[seg.start.min(end)..end].to_vec();
-            if tx.send(Job { samples, overlap: seg.overlap > 0 }).is_ok() {
+            if tx
+                .send(Job {
+                    samples,
+                    overlap: seg.overlap > 0,
+                })
+                .is_ok()
+            {
                 self.sent += 1;
             }
         }
@@ -531,32 +579,46 @@ impl ChunkedSession {
     ) -> anyhow::Result<Self> {
         let (tx, rx) = mpsc::channel::<Job>();
         let flag = cancel.clone();
-        let worker = std::thread::Builder::new().name("murmure-segments".into()).spawn(move || {
-            let mut text = Transcript::default();
-            let mut words = Vec::new();
-            for (n, job) in rx.into_iter().enumerate() {
-                if flag.load(Ordering::Relaxed) {
-                    return Err("transcription annulée".to_string());
+        let worker = std::thread::Builder::new()
+            .name("murmure-segments".into())
+            .spawn(move || {
+                let mut text = Transcript::default();
+                let mut words = Vec::new();
+                for (n, job) in rx.into_iter().enumerate() {
+                    if flag.load(Ordering::Relaxed) {
+                        return Err("transcription annulée".to_string());
+                    }
+                    let started = std::time::Instant::now();
+                    let part = transcribe(&job.samples, &text.options(&opts), &flag)?;
+                    log::debug!(
+                        "segment {} ({:.1} s) transcrit en {} ms",
+                        n + 1,
+                        job.samples.len() as f32 / SAMPLE_RATE as f32,
+                        started.elapsed().as_millis()
+                    );
+                    text.push(&part.text, job.overlap);
+                    if let Some(f) = on_partial.as_mut() {
+                        f(text.as_str());
+                    }
+                    // Les mots du recouvrement sont en double : l'alignement de la correction les saute.
+                    words.extend(part.words);
                 }
-                let started = std::time::Instant::now();
-                let part = transcribe(&job.samples, &text.options(&opts), &flag)?;
-                log::debug!(
-                    "segment {} ({:.1} s) transcrit en {} ms",
-                    n + 1,
-                    job.samples.len() as f32 / SAMPLE_RATE as f32,
-                    started.elapsed().as_millis()
-                );
-                text.push(&part.text, job.overlap);
-                if let Some(f) = on_partial.as_mut() {
-                    f(text.as_str());
-                }
-                // Les mots du recouvrement sont en double : l'alignement de la correction les saute.
-                words.extend(part.words);
-            }
-            Ok(engine::Transcript { text: text.into_text(), words })
-        })?;
-        let feeder = Feeder { segmenter: Segmenter::new(cfg), audio: Vec::new(), jobs: Some(tx), sent: 0 };
-        Ok(Self { feeder: Arc::new(Mutex::new(feeder)), cancel, worker: Some(worker) })
+                Ok(engine::Transcript {
+                    text: text.into_text(),
+                    words,
+                })
+            })?;
+        let feeder = Feeder {
+            segmenter: Segmenter::new(cfg),
+            audio: Vec::new(),
+            jobs: Some(tx),
+            sent: 0,
+        };
+        Ok(Self {
+            feeder: Arc::new(Mutex::new(feeder)),
+            cancel,
+            worker: Some(worker),
+        })
     }
 
     /// Fonction à donner au thread audio : reçoit l'audio en 16 kHz au fil de l'eau.
@@ -591,7 +653,9 @@ impl ChunkedSession {
             f.jobs = None;
         }
         let worker = self.worker.take().ok_or("transcription déjà terminée")?;
-        worker.join().map_err(|_| "le thread de transcription s'est arrêté brutalement".to_string())?
+        worker
+            .join()
+            .map_err(|_| "le thread de transcription s'est arrêté brutalement".to_string())?
     }
 }
 
@@ -646,7 +710,9 @@ mod tests {
         // La voix dès la première trame ne fige pas le plancher à son niveau.
         let mut vad = Vad::default();
         assert!(vad.is_speech(0.05));
-        assert!((0..200).all(|i| vad.is_speech(if i % 16 < 13 { 0.05 } else { 0.001 }) || i % 16 >= 13));
+        assert!(
+            (0..200).all(|i| vad.is_speech(if i % 16 < 13 { 0.05 } else { 0.001 }) || i % 16 >= 13)
+        );
         // Silence numérique : seuil absolu.
         let mut vad = Vad::default();
         assert!(!vad.is_speech(0.0));
@@ -655,16 +721,31 @@ mod tests {
 
     #[test]
     fn dictee_courte_un_seul_segment() {
-        let audio = signal(&[(false, 0.3), (true, 4.0), (false, 0.8), (true, 5.0), (false, 0.2)]);
+        let audio = signal(&[
+            (false, 0.3),
+            (true, 4.0),
+            (false, 0.8),
+            (true, 5.0),
+            (false, 0.2),
+        ]);
         let segs = split_on_silence(&audio, SegmentConfig::default());
         assert_eq!(segs.len(), 1);
-        assert_eq!((segs[0].start, segs[0].end, segs[0].overlap, segs[0].speech), (0, audio.len(), 0, true));
+        assert_eq!(
+            (segs[0].start, segs[0].end, segs[0].overlap, segs[0].speech),
+            (0, audio.len(), 0, true)
+        );
     }
 
     #[test]
     fn coupe_sur_silence_apres_15_s() {
         // Une pause de 0,8 s à 8 s (trop tôt), puis une à 17 s : coupe dans la seconde.
-        let audio = signal(&[(true, 8.0), (false, 0.8), (true, 8.2), (false, 0.8), (true, 6.0)]);
+        let audio = signal(&[
+            (true, 8.0),
+            (false, 0.8),
+            (true, 8.2),
+            (false, 0.8),
+            (true, 6.0),
+        ]);
         let segs = split_on_silence(&audio, SegmentConfig::default());
         assert_eq!(segs.len(), 2, "{segs:?}");
         let cut = secs(segs[0].end);
@@ -707,15 +788,31 @@ mod tests {
     #[test]
     fn processeur_coupe_seulement_a_28_s() {
         // 26 s avec des pauses : jamais coupée sur processeur, coupée sur GPU.
-        let parts = [(true, 9.0), (false, 0.8), (true, 8.0), (false, 0.8), (true, 7.4)];
+        let parts = [
+            (true, 9.0),
+            (false, 0.8),
+            (true, 8.0),
+            (false, 0.8),
+            (true, 7.4),
+        ];
         let audio = signal(&parts);
         assert_eq!(split_on_silence(&audio, SegmentConfig::cpu()).len(), 1);
         assert_eq!(split_on_silence(&audio, SegmentConfig::default()).len(), 2);
         // 40 s : une coupe, dans la pause de 22 s (la plus longue des 8 dernières secondes).
-        let audio = signal(&[(true, 22.0), (false, 0.8), (true, 4.0), (false, 0.2), (true, 13.0)]);
+        let audio = signal(&[
+            (true, 22.0),
+            (false, 0.8),
+            (true, 4.0),
+            (false, 0.2),
+            (true, 13.0),
+        ]);
         let segs = split_on_silence(&audio, SegmentConfig::cpu());
         assert_eq!(segs.len(), 2, "{segs:?}");
-        assert!((22.0..22.8).contains(&secs(segs[0].end)), "coupe à {} s", secs(segs[0].end));
+        assert!(
+            (22.0..22.8).contains(&secs(segs[0].end)),
+            "coupe à {} s",
+            secs(segs[0].end)
+        );
         assert_eq!(segs[1].overlap, 0);
     }
 
@@ -730,7 +827,14 @@ mod tests {
     #[test]
     fn decoupage_en_continu_identique() {
         // Pousser l'audio par blocs de 10 ms ou d'un coup donne les mêmes segments.
-        let audio = signal(&[(true, 9.0), (false, 0.6), (true, 9.0), (false, 0.7), (true, 30.0), (false, 1.0)]);
+        let audio = signal(&[
+            (true, 9.0),
+            (false, 0.6),
+            (true, 9.0),
+            (false, 0.7),
+            (true, 30.0),
+            (false, 1.0),
+        ]);
         let whole = split_on_silence(&audio, SegmentConfig::default());
         let mut seg = Segmenter::new(SegmentConfig::default());
         let mut parts = Vec::new();
@@ -745,53 +849,116 @@ mod tests {
     #[test]
     fn jointure_simple() {
         assert_eq!(join("", "Bonjour Maître.", false), "Bonjour Maître.");
-        assert_eq!(join("Bonjour Maître.", "Je vous écris.", false), "Bonjour Maître. Je vous écris.");
+        assert_eq!(
+            join("Bonjour Maître.", "Je vous écris.", false),
+            "Bonjour Maître. Je vous écris."
+        );
         // Phrase qui continue : point de Whisper retiré, mot-outil en minuscule.
-        assert_eq!(join("Je vous écris au sujet du dossier", "Et de la procédure.", false), "Je vous écris au sujet du dossier et de la procédure.");
-        assert_eq!(join("Je vous écris au sujet.", "du dossier Durand.", false), "Je vous écris au sujet du dossier Durand.");
+        assert_eq!(
+            join(
+                "Je vous écris au sujet du dossier",
+                "Et de la procédure.",
+                false
+            ),
+            "Je vous écris au sujet du dossier et de la procédure."
+        );
+        assert_eq!(
+            join("Je vous écris au sujet.", "du dossier Durand.", false),
+            "Je vous écris au sujet du dossier Durand."
+        );
         // Nom propre conservé.
-        assert_eq!(join("Je vous écris au sujet de", "Durand.", false), "Je vous écris au sujet de Durand.");
+        assert_eq!(
+            join("Je vous écris au sujet de", "Durand.", false),
+            "Je vous écris au sujet de Durand."
+        );
     }
 
     #[test]
     fn dedoublonnage_a_la_jointure() {
         // Recouvrement exact.
         assert_eq!(
-            join("Nous contestons le montant réclamé par", "réclamé par la partie adverse.", true),
+            join(
+                "Nous contestons le montant réclamé par",
+                "réclamé par la partie adverse.",
+                true
+            ),
             "Nous contestons le montant réclamé par la partie adverse."
         );
         // Mot tronqué à la fin du précédent, puis au début du suivant.
         assert_eq!(
-            join("Le tribunal a rendu sa déci", "rendu sa décision le 3 octobre.", true),
+            join(
+                "Le tribunal a rendu sa déci",
+                "rendu sa décision le 3 octobre.",
+                true
+            ),
             "Le tribunal a rendu sa décision le 3 octobre."
         );
         assert_eq!(
-            join("Le tribunal a rendu sa décision le 3 oct.", "sion le 3 octobre dernier.", true),
+            join(
+                "Le tribunal a rendu sa décision le 3 oct.",
+                "sion le 3 octobre dernier.",
+                true
+            ),
             "Le tribunal a rendu sa décision le 3 octobre dernier."
         );
         assert_eq!(
-            join("Le tribunal a rendu sa décision le", "Ision. Le 3 octobre dernier.", true),
+            join(
+                "Le tribunal a rendu sa décision le",
+                "Ision. Le 3 octobre dernier.",
+                true
+            ),
             "Le tribunal a rendu sa décision le 3 octobre dernier."
         );
         // Ponctuation et casse ignorées pour comparer ; version du segment suivant gardée.
-        assert_eq!(join("Il a signé le contrat.", "Le contrat, puis il est parti.", true), "Il a signé le contrat, puis il est parti.");
+        assert_eq!(
+            join(
+                "Il a signé le contrat.",
+                "Le contrat, puis il est parti.",
+                true
+            ),
+            "Il a signé le contrat, puis il est parti."
+        );
         // Sans recouvrement, rien n'est retiré (« nous nous » est du français).
-        assert_eq!(join("Nous", "nous sommes vus.", false), "Nous nous sommes vus.");
+        assert_eq!(
+            join("Nous", "nous sommes vus.", false),
+            "Nous nous sommes vus."
+        );
         // Aucun mot commun : simple concaténation.
-        assert_eq!(join("Bonjour Maître", "je vous écris", true), "Bonjour Maître je vous écris");
+        assert_eq!(
+            join("Bonjour Maître", "je vous écris", true),
+            "Bonjour Maître je vous écris"
+        );
     }
 
     #[test]
     fn ponctuation_dictee_a_cheval_sur_une_coupe() {
         use crate::punctuation::apply_fr;
         // « point » puis « à la ligne » après la pause qui a coupé.
-        let t = join("Maître virgule, je vous écris au sujet du dossier Durand. Point.", "À la ligne, je reste à votre disposition. Point.", false);
-        assert_eq!(apply_fr(&t), "Maître, je vous écris au sujet du dossier Durand.\nJe reste à votre disposition.");
+        let t = join(
+            "Maître virgule, je vous écris au sujet du dossier Durand. Point.",
+            "À la ligne, je reste à votre disposition. Point.",
+            false,
+        );
+        assert_eq!(
+            apply_fr(&t),
+            "Maître, je vous écris au sujet du dossier Durand.\nJe reste à votre disposition."
+        );
         // Commande coupée en deux par une coupe forcée, retrouvée grâce au recouvrement.
-        let t = join("Le client soutient, ouvrez les", "ouvrez les guillemets, qu'il n'a jamais reçu la mise en demeure, fermez les guillemets. Point.", true);
-        assert_eq!(apply_fr(&t), "Le client soutient « qu'il n'a jamais reçu la mise en demeure ».");
+        let t = join(
+            "Le client soutient, ouvrez les",
+            "ouvrez les guillemets, qu'il n'a jamais reçu la mise en demeure, fermez les guillemets. Point.",
+            true,
+        );
+        assert_eq!(
+            apply_fr(&t),
+            "Le client soutient « qu'il n'a jamais reçu la mise en demeure »."
+        );
         // Commande coupée sans recouvrement (pause au milieu) : les deux moitiés se rejoignent.
-        let t = join("Objet deux", "points affaire Durand contre Martin point", false);
+        let t = join(
+            "Objet deux",
+            "points affaire Durand contre Martin point",
+            false,
+        );
         assert_eq!(apply_fr(&t), "Objet : affaire Durand contre Martin.");
     }
 
@@ -801,12 +968,27 @@ mod tests {
         assert_eq!(prompt_tail("  un  deux ", 5), "un  deux");
         assert_eq!(prompt_tail("", 3), "");
         let mut t = Transcript::default();
-        let base = TranscribeOptions { language: Some("fr".into()), initial_prompt: Some("Durand, Batimex.".into()) };
-        assert_eq!(t.options(&base).initial_prompt.as_deref(), Some("Durand, Batimex."));
+        let base = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: Some("Durand, Batimex.".into()),
+        };
+        assert_eq!(
+            t.options(&base).initial_prompt.as_deref(),
+            Some("Durand, Batimex.")
+        );
         t.push("Je vous écris au sujet du dossier.", false);
-        assert_eq!(t.options(&base).initial_prompt.as_deref(), Some("Durand, Batimex. Je vous écris au sujet du dossier."));
-        let none = TranscribeOptions { language: None, initial_prompt: None };
-        assert_eq!(t.options(&none).initial_prompt.as_deref(), Some("Je vous écris au sujet du dossier."));
+        assert_eq!(
+            t.options(&base).initial_prompt.as_deref(),
+            Some("Durand, Batimex. Je vous écris au sujet du dossier.")
+        );
+        let none = TranscribeOptions {
+            language: None,
+            initial_prompt: None,
+        };
+        assert_eq!(
+            t.options(&none).initial_prompt.as_deref(),
+            Some("Je vous écris au sujet du dossier.")
+        );
     }
 
     #[test]
@@ -844,30 +1026,53 @@ mod tests {
     #[test]
     fn session_au_fil_de_l_enregistrement() {
         let audio = signal(&[(true, 16.0), (false, 1.0), (true, 30.0), (false, 0.5)]);
-        let (f, calls) = fake(vec!["Bonjour Maître.", "Je vous écris au sujet", "au sujet du dossier."]);
-        let base = TranscribeOptions { language: Some("fr".into()), initial_prompt: Some("Vocabulaire.".into()) };
-        let session = ChunkedSession::start(SegmentConfig::default(), base, Arc::default(), f, None).unwrap();
+        let (f, calls) = fake(vec![
+            "Bonjour Maître.",
+            "Je vous écris au sujet",
+            "au sujet du dossier.",
+        ]);
+        let base = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: Some("Vocabulaire.".into()),
+        };
+        let session =
+            ChunkedSession::start(SegmentConfig::default(), base, Arc::default(), f, None).unwrap();
         let mut sink = session.sink();
         // Le thread audio ne transmet pas les derniers échantillons (vidange du rééchantillonneur).
         let fed = audio.len() - 800;
         for block in audio[..fed].chunks(480) {
             sink(block);
         }
-        assert_eq!(session.segments_sent(), 2, "deux segments partis pendant l'enregistrement");
+        assert_eq!(
+            session.segments_sent(),
+            2,
+            "deux segments partis pendant l'enregistrement"
+        );
         let text = session.finish(&audio).unwrap().text;
         assert_eq!(text, "Bonjour Maître. Je vous écris au sujet du dossier.");
         let calls = calls.lock();
         assert_eq!(calls.len(), 3);
         assert_eq!(calls[0].1.as_deref(), Some("Vocabulaire."));
         assert_eq!(calls[1].1.as_deref(), Some("Vocabulaire. Bonjour Maître."));
-        assert_eq!(calls.iter().map(|c| c.0).sum::<usize>(), audio.len() + S, "tout l'audio, plus 1 s de recouvrement");
+        assert_eq!(
+            calls.iter().map(|c| c.0).sum::<usize>(),
+            audio.len() + S,
+            "tout l'audio, plus 1 s de recouvrement"
+        );
     }
 
     #[test]
     fn session_courte_un_seul_appel() {
         let audio = signal(&[(true, 6.0)]);
         let (f, calls) = fake(vec!["Texte."]);
-        let session = ChunkedSession::start(SegmentConfig::default(), TranscribeOptions::default(), Arc::default(), f, None).unwrap();
+        let session = ChunkedSession::start(
+            SegmentConfig::default(),
+            TranscribeOptions::default(),
+            Arc::default(),
+            f,
+            None,
+        )
+        .unwrap();
         session.sink()(&audio);
         assert_eq!(session.finish(&audio).unwrap().text, "Texte.");
         assert_eq!(calls.lock().clone(), vec![(audio.len(), None)]);
@@ -891,7 +1096,14 @@ mod tests {
             }
             Ok("trop tard".to_string().into())
         };
-        let session = ChunkedSession::start(SegmentConfig::default(), TranscribeOptions::default(), Arc::default(), Box::new(f), None).unwrap();
+        let session = ChunkedSession::start(
+            SegmentConfig::default(),
+            TranscribeOptions::default(),
+            Arc::default(),
+            Box::new(f),
+            None,
+        )
+        .unwrap();
         session.sink()(&audio);
         assert_eq!(session.segments_sent(), 1);
         while !started.load(Ordering::SeqCst) {
@@ -902,7 +1114,10 @@ mod tests {
         assert!(flag.load(Ordering::SeqCst));
         let t = std::time::Instant::now();
         while !aborted.load(Ordering::SeqCst) {
-            assert!(t.elapsed() < std::time::Duration::from_secs(2), "segment en cours non annulé");
+            assert!(
+                t.elapsed() < std::time::Duration::from_secs(2),
+                "segment en cours non annulé"
+            );
             std::thread::yield_now();
         }
     }

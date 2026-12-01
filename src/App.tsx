@@ -5,6 +5,7 @@ import { useUiZoom } from "./lib/zoom";
 import { useApp } from "./store";
 import { History } from "./views/History";
 import { Home } from "./views/Home";
+import { LanguageSettings } from "./views/LanguageSettings";
 import { Onboarding } from "./views/Onboarding";
 import { Settings } from "./views/Settings";
 
@@ -42,6 +43,7 @@ export function App() {
         <div key={view} className="h-full animate-fade-in">
           {view === "home" && <Home />}
           {view === "history" && <History />}
+          {view === "language" && <LanguageSettings />}
           {view === "settings" && <Settings />}
         </div>
       </main>

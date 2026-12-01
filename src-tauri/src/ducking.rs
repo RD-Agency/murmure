@@ -61,14 +61,20 @@ impl Duck {
             })
             .map_err(|e| log::warn!("baisse du volume : {e}"))
             .ok();
-        Duck { cancel, worker, restore_file }
+        Duck {
+            cancel,
+            worker,
+            restore_file,
+        }
     }
 }
 
 impl Drop for Duck {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
-        let Some(worker) = self.worker.take() else { return };
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
         if let Ok(Some(saved)) = worker.join() {
             restore(saved);
             let _ = std::fs::remove_file(&self.restore_file);
@@ -80,7 +86,10 @@ fn duck(restore_file: &Path) -> Option<Saved> {
     let original = mixer::get()?;
     let target = ducked_volume(original)?;
     // Écrit avant de baisser : un arrêt brutal entre les deux reste rattrapable.
-    let saved = Saved { original, ducked: target };
+    let saved = Saved {
+        original,
+        ducked: target,
+    };
     if let Ok(json) = serde_json::to_vec(&saved) {
         let _ = std::fs::write(restore_file, json);
     }
@@ -118,7 +127,9 @@ fn restore(saved: Saved) {
 /// Au démarrage : rétablit un volume resté baissé après un arrêt brutal.
 pub fn recover(config_dir: &Path) {
     let path = config_dir.join(RESTORE_FILE);
-    let Ok(raw) = std::fs::read(&path) else { return };
+    let Ok(raw) = std::fs::read(&path) else {
+        return;
+    };
     if let Ok(saved) = serde_json::from_slice::<Saved>(&raw) {
         log::info!("volume resté baissé lors de la session précédente : rétablissement");
         restore(saved);
@@ -142,7 +153,9 @@ fn parse_wpctl(out: &str) -> Option<f32> {
 /// On retient le premier canal.
 #[cfg(any(target_os = "linux", test))]
 fn parse_pactl(out: &str) -> Option<f32> {
-    let line = out.lines().find(|l| l.trim_start().starts_with("Volume:"))?;
+    let line = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("Volume:"))?;
     let pct = line.split('/').nth(1)?.trim().strip_suffix('%')?.trim();
     pct.parse::<f32>().ok().map(|p| p / 100.0)
 }
@@ -152,12 +165,21 @@ mod mixer {
     use std::process::{Command, Stdio};
 
     fn run(bin: &str, args: &[&str]) -> Option<String> {
-        let out = Command::new(bin).args(args).env("LC_ALL", "C").stderr(Stdio::null()).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = Command::new(bin)
+            .args(args)
+            .env("LC_ALL", "C")
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
     pub fn get() -> Option<f32> {
-        if let Some(v) = run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"]).and_then(|o| super::parse_wpctl(&o)) {
+        if let Some(v) = run("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
+            .and_then(|o| super::parse_wpctl(&o))
+        {
             return Some(v);
         }
         run("pactl", &["get-sink-volume", "@DEFAULT_SINK@"]).and_then(|o| super::parse_pactl(&o))
@@ -165,7 +187,12 @@ mod mixer {
 
     pub fn set(v: f32) -> bool {
         let v = v.clamp(0.0, 1.0);
-        if run("wpctl", &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{v:.3}")]).is_some() {
+        if run(
+            "wpctl",
+            &["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{v:.3}")],
+        )
+        .is_some()
+        {
             return true;
         }
         let pct = format!("{}%", (v * 100.0).round() as u32);
@@ -220,7 +247,11 @@ mod mixer {
     const VOLUME_SCALAR: u32 = fourcc(b"volm");
 
     fn default_device() -> Option<u32> {
-        let address = Address { selector: DEFAULT_OUTPUT_DEVICE, scope: SCOPE_GLOBAL, element: 0 };
+        let address = Address {
+            selector: DEFAULT_OUTPUT_DEVICE,
+            scope: SCOPE_GLOBAL,
+            element: 0,
+        };
         let mut device: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
         // SAFETY : adresse et tampon valides, taille exacte d'un AudioObjectID.
@@ -241,15 +272,30 @@ mod mixer {
     fn addresses(device: u32) -> Vec<Address> {
         // SAFETY : simple interrogation d'un objet CoreAudio par une adresse valide.
         let has = |a: &Address| unsafe { AudioObjectHasProperty(device, a) } != 0;
-        let virtual_main = Address { selector: VIRTUAL_MAIN_VOLUME, scope: SCOPE_OUTPUT, element: 0 };
+        let virtual_main = Address {
+            selector: VIRTUAL_MAIN_VOLUME,
+            scope: SCOPE_OUTPUT,
+            element: 0,
+        };
         if has(&virtual_main) {
             return vec![virtual_main];
         }
-        let main = Address { selector: VOLUME_SCALAR, scope: SCOPE_OUTPUT, element: 0 };
+        let main = Address {
+            selector: VOLUME_SCALAR,
+            scope: SCOPE_OUTPUT,
+            element: 0,
+        };
         if has(&main) {
             return vec![main];
         }
-        (1..=2).map(|element| Address { selector: VOLUME_SCALAR, scope: SCOPE_OUTPUT, element }).filter(has).collect()
+        (1..=2)
+            .map(|element| Address {
+                selector: VOLUME_SCALAR,
+                scope: SCOPE_OUTPUT,
+                element,
+            })
+            .filter(has)
+            .collect()
     }
 
     pub fn get() -> Option<f32> {
@@ -259,13 +305,22 @@ mod mixer {
         let mut size = std::mem::size_of::<f32>() as u32;
         // SAFETY : tampon f32 de la taille annoncée.
         let status = unsafe {
-            AudioObjectGetPropertyData(device, &address, 0, std::ptr::null(), &mut size, (&mut volume as *mut f32).cast())
+            AudioObjectGetPropertyData(
+                device,
+                &address,
+                0,
+                std::ptr::null(),
+                &mut size,
+                (&mut volume as *mut f32).cast(),
+            )
         };
         (status == 0).then_some(volume)
     }
 
     pub fn set(volume: f32) -> bool {
-        let Some(device) = default_device() else { return false };
+        let Some(device) = default_device() else {
+            return false;
+        };
         let volume = volume.clamp(0.0, 1.0);
         let list = addresses(device);
         !list.is_empty()
@@ -291,17 +346,24 @@ mod mixer {
 #[cfg(windows)]
 mod mixer {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
-    use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+    use windows::Win32::Media::Audio::{
+        IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender,
+    };
+    use windows::Win32::System::Com::{
+        CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
 
     /// Volume du périphérique de sortie par défaut, dans un appartement COM propre à l'appel.
-    fn with_endpoint<T>(f: impl FnOnce(&IAudioEndpointVolume) -> windows::core::Result<T>) -> Option<T> {
+    fn with_endpoint<T>(
+        f: impl FnOnce(&IAudioEndpointVolume) -> windows::core::Result<T>,
+    ) -> Option<T> {
         // SAFETY : initialisation COM équilibrée par CoUninitialize si elle a réussi ; les interfaces
         // sont libérées (Drop) avant.
         unsafe {
             let init = CoInitializeEx(None, COINIT_MULTITHREADED);
             let result = (|| {
-                let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let enumerator: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
                 let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
                 let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None)?;
                 f(&endpoint)
@@ -326,7 +388,10 @@ mod mixer {
 
     pub fn set(volume: f32) -> bool {
         // SAFETY : appel COM sur une interface valide ; pas de contexte d'événement.
-        with_endpoint(|v| unsafe { v.SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), std::ptr::null()) }).is_some()
+        with_endpoint(|v| unsafe {
+            v.SetMasterVolumeLevelScalar(volume.clamp(0.0, 1.0), std::ptr::null())
+        })
+        .is_some()
     }
 }
 
@@ -354,7 +419,10 @@ mod tests {
 
     #[test]
     fn retablissement_seulement_si_inchange() {
-        let saved = Saved { original: 0.6, ducked: 0.18 };
+        let saved = Saved {
+            original: 0.6,
+            ducked: 0.18,
+        };
         assert!(should_restore(saved, Some(0.18)));
         assert!(should_restore(saved, Some(0.19)));
         // L'utilisateur a remonté le son pendant la dictée : on n'y touche plus.
@@ -375,7 +443,10 @@ mod tests {
     fn lecture_pactl() {
         let out = "Volume: front-left: 26214 /  40% / -23.88 dB,   front-right: 26214 /  40% / -23.88 dB\n        balance 0.00\n";
         assert_eq!(parse_pactl(out), Some(0.40));
-        assert_eq!(parse_pactl("Volume: mono: 65536 / 100% / 0.00 dB"), Some(1.0));
+        assert_eq!(
+            parse_pactl("Volume: mono: 65536 / 100% / 0.00 dB"),
+            Some(1.0)
+        );
         assert_eq!(parse_pactl("Failed to get sink volume"), None);
     }
 
@@ -383,7 +454,10 @@ mod tests {
     fn fichier_de_secours() {
         let dir = std::env::temp_dir().join(format!("murmure-duck-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        let saved = Saved { original: 0.7, ducked: 0.21 };
+        let saved = Saved {
+            original: 0.7,
+            ducked: 0.21,
+        };
         std::fs::write(dir.join(RESTORE_FILE), serde_json::to_vec(&saved).unwrap()).unwrap();
         let raw = std::fs::read(dir.join(RESTORE_FILE)).unwrap();
         assert_eq!(serde_json::from_slice::<Saved>(&raw).unwrap(), saved);

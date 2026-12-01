@@ -94,14 +94,23 @@ pub async fn dictaphone_insert(app: AppHandle, text: String) -> Result<(), Strin
     }
     // macOS : masquer l'application rend la main à la précédente (une fenêtre masquée ne suffit pas).
     #[cfg(target_os = "macos")]
-    if !app.get_webview_window(crate::MAIN_WINDOW).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+    if !app
+        .get_webview_window(crate::MAIN_WINDOW)
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+    {
         let _ = app.hide();
     }
     tokio::time::sleep(FOCUS_RETURN_DELAY).await;
     let settings = app.state::<AppState>().settings();
     let app2 = app.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        crate::inject::deliver(&app2, &text, settings.paste_mode, settings.restore_clipboard, false)
+        crate::inject::deliver(
+            &app2,
+            &text,
+            settings.paste_mode,
+            settings.restore_clipboard,
+            false,
+        )
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -114,5 +123,7 @@ pub async fn dictaphone_insert(app: AppHandle, text: String) -> Result<(), Strin
 /// Copie le texte dans le presse-papiers (sans fermer la fenêtre).
 #[tauri::command]
 pub async fn dictaphone_copy(text: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || crate::inject::copy_to_clipboard(&text)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || crate::inject::copy_to_clipboard(&text))
+        .await
+        .map_err(|e| e.to_string())?
 }

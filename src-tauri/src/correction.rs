@@ -85,13 +85,22 @@ fn is_word_char(c: char) -> bool {
 /// ponctuation ici, ce qui est sans effet sur les comparaisons.
 fn split_punct(token: &str) -> (&str, &str, &str) {
     let start = token.find(is_word_char).unwrap_or(token.len());
-    let end = token.rfind(is_word_char).map(|i| i + token[i..].chars().next().map_or(1, char::len_utf8)).unwrap_or(start);
-    (&token[..start], &token[start..end.max(start)], &token[end.max(start)..])
+    let end = token
+        .rfind(is_word_char)
+        .map(|i| i + token[i..].chars().next().map_or(1, char::len_utf8))
+        .unwrap_or(start);
+    (
+        &token[..start],
+        &token[start..end.max(start)],
+        &token[end.max(start)..],
+    )
 }
 
 /// Élision française en tête de mot (« l' », « d' », « qu' »…) : renvoie (préfixe, reste).
 fn split_elision(core: &str) -> (&str, &str) {
-    const PREFIXES: &[&str] = &["jusqu", "lorsqu", "puisqu", "quoiqu", "qu", "l", "d", "j", "m", "n", "s", "t", "c"];
+    const PREFIXES: &[&str] = &[
+        "jusqu", "lorsqu", "puisqu", "quoiqu", "qu", "l", "d", "j", "m", "n", "s", "t", "c",
+    ];
     let lower = core.to_lowercase();
     for p in PREFIXES {
         for apo in ['\'', '’'] {
@@ -137,12 +146,19 @@ impl Dictionary {
             let text = raw.trim().trim_matches(|c: char| !is_word_char(c)).trim();
             let text = text.strip_prefix("Ex. :").unwrap_or(text).trim();
             let words = text.split_whitespace().count();
-            if words == 0 || words > MAX_TERM_WORDS || text.chars().filter(|c| is_word_char(*c)).count() < 5 {
+            if words == 0
+                || words > MAX_TERM_WORDS
+                || text.chars().filter(|c| is_word_char(*c)).count() < 5
+            {
                 continue;
             }
             let norm = normalize(&text.split_whitespace().collect::<Vec<_>>().join(" "));
             if !terms.iter().any(|t| t.norm == norm) {
-                terms.push(Term { text: text.to_string(), norm, words });
+                terms.push(Term {
+                    text: text.to_string(),
+                    norm,
+                    words,
+                });
             }
         }
         Self { terms }
@@ -161,7 +177,10 @@ impl Dictionary {
 /// Un mot non retrouvé (ponctuation dictée convertie, nettoyage) reçoit `None` : jamais corrigé.
 fn align_confidence(tokens: &[&str], words: &[WordConfidence]) -> Vec<Option<f32>> {
     const LOOKAHEAD: usize = 6;
-    let norm_words: Vec<String> = words.iter().map(|w| normalize(split_punct(w.word.trim()).1)).collect();
+    let norm_words: Vec<String> = words
+        .iter()
+        .map(|w| normalize(split_punct(w.word.trim()).1))
+        .collect();
     let mut cursor = 0;
     tokens
         .iter()
@@ -202,7 +221,11 @@ pub fn correct_low_confidence(
             if window_conf.iter().any(Option::is_none) {
                 continue;
             }
-            let min_p = window_conf.iter().flatten().copied().fold(f32::INFINITY, f32::min);
+            let min_p = window_conf
+                .iter()
+                .flatten()
+                .copied()
+                .fold(f32::INFINITY, f32::min);
             if min_p >= threshold {
                 continue;
             }
@@ -242,17 +265,29 @@ pub fn correct_low_confidence(
                     }
                 }
             }
-            let Some((term, _)) = best.filter(|_| !tie) else { continue };
+            let Some((term, _)) = best.filter(|_| !tie) else {
+                continue;
+            };
             let mut replacement = term.text.clone();
             // Majuscule de début de phrase conservée pour un terme écrit en minuscules.
             let starts_upper = first_core.chars().next().is_some_and(char::is_uppercase);
-            if starts_upper && elision.is_empty() && replacement.chars().next().is_some_and(char::is_lowercase) {
+            if starts_upper
+                && elision.is_empty()
+                && replacement.chars().next().is_some_and(char::is_lowercase)
+            {
                 let mut c = replacement.chars();
-                replacement = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+                replacement = c
+                    .next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default();
             }
             let original = window.join(" ");
             let fixed = format!("{lead}{elision}{replacement}{trail}");
-            fixes.push(AutoCorrection { from: original, to: fixed.clone(), probability: min_p });
+            fixes.push(AutoCorrection {
+                from: original,
+                to: fixed.clone(),
+                probability: min_p,
+            });
             out.push(fixed);
             i += n;
             continue 'outer;
@@ -278,7 +313,11 @@ pub struct Processed {
 /// Chaîne de traitement après la transcription : corrections des mots douteux (moteur local),
 /// mise en forme ([`crate::postprocess::finalize`] : mot de validation, ponctuation dictée, textes
 /// courts), puis règles de remplacement.
-pub fn finalize(t: &crate::engine::Transcript, settings: &crate::settings::Settings, spoken_punctuation: bool) -> Processed {
+pub fn finalize(
+    t: &crate::engine::Transcript,
+    settings: &crate::settings::Settings,
+    spoken_punctuation: bool,
+) -> Processed {
     let raw_text = crate::pipeline::clean_text(&t.text);
     let (text, auto_corrections) = if settings.auto_correct && !t.words.is_empty() {
         let dict = Dictionary::new(&settings.initial_prompt, &settings.replacements);
@@ -289,7 +328,11 @@ pub fn finalize(t: &crate::engine::Transcript, settings: &crate::settings::Setti
     if !auto_corrections.is_empty() {
         log::info!("corrections automatiques : {}", auto_corrections.len());
     }
-    let submit_words: &[String] = if settings.submit_word_enabled { &settings.submit_words } else { &[] };
+    let submit_words: &[String] = if settings.submit_word_enabled {
+        &settings.submit_words
+    } else {
+        &[]
+    };
     let post = crate::postprocess::Options {
         spoken_punctuation,
         short_text_plain: settings.short_text_plain,
@@ -299,7 +342,12 @@ pub fn finalize(t: &crate::engine::Transcript, settings: &crate::settings::Setti
     };
     let crate::postprocess::Finalized { text, submit } = crate::postprocess::finalize(&text, &post);
     let text = apply_replacements(&text, &settings.replacements);
-    Processed { raw_text, text, submit, auto_corrections }
+    Processed {
+        raw_text,
+        text,
+        submit,
+        auto_corrections,
+    }
 }
 
 // ─────────────────────── Règles de remplacement ───────────────────────
@@ -312,13 +360,19 @@ pub fn apply_replacements(text: &str, rules: &[Replacement]) -> String {
         if from.is_empty() {
             continue;
         }
-        let Ok(re) = regex::RegexBuilder::new(&regex::escape(from)).case_insensitive(true).build() else {
+        let Ok(re) = regex::RegexBuilder::new(&regex::escape(from))
+            .case_insensitive(true)
+            .build()
+        else {
             continue;
         };
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         for m in re.find_iter(&text) {
-            let before_ok = !text[..m.start()].chars().next_back().is_some_and(is_word_char)
+            let before_ok = !text[..m.start()]
+                .chars()
+                .next_back()
+                .is_some_and(is_word_char)
                 || !from.chars().next().is_some_and(is_word_char);
             let after_ok = !text[m.end()..].chars().next().is_some_and(is_word_char)
                 || !from.chars().next_back().is_some_and(is_word_char);
@@ -344,7 +398,12 @@ pub fn word_diff(before: &str, after: &str) -> Vec<TermChange> {
     let b: Vec<&str> = after.split_whitespace().collect();
     // Préfixe et suffixe communs : le cas courant (une correction locale) reste linéaire.
     let pre = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let suf = a[pre..].iter().rev().zip(b[pre..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let suf = a[pre..]
+        .iter()
+        .rev()
+        .zip(b[pre..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
     let (a, b) = (&a[pre..a.len() - suf], &b[pre..b.len() - suf]);
     if a.is_empty() || b.is_empty() {
         return Vec::new();
@@ -357,14 +416,22 @@ pub fn word_diff(before: &str, after: &str) -> Vec<TermChange> {
     let mut lcs = vec![vec![0u32; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[i][j] = if a[i] == b[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
         }
     }
     let mut changes = Vec::new();
     let (mut i, mut j) = (0, 0);
     let (mut del, mut ins): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
     let mut flush = |del: &mut Vec<&str>, ins: &mut Vec<&str>| {
-        if !del.is_empty() && !ins.is_empty() && del.len() <= MAX_CHANGE_WORDS && ins.len() <= MAX_CHANGE_WORDS {
+        if !del.is_empty()
+            && !ins.is_empty()
+            && del.len() <= MAX_CHANGE_WORDS
+            && ins.len() <= MAX_CHANGE_WORDS
+        {
             let (w, r) = trim_common_punct(&del.join(" "), &ins.join(" "));
             if !w.is_empty() && !r.is_empty() && w != r {
                 changes.push(TermChange { wrong: w, right: r });
@@ -397,19 +464,32 @@ fn trim_common_punct(wrong: &str, right: &str) -> (String, String) {
     let (rl, rc, rt) = split_punct(right);
     let (we, wrest) = split_elision(wc);
     let (re, rrest) = split_elision(rc);
-    let (wc, rc) = if !we.is_empty() && normalize(we) == normalize(re) { (wrest, rrest) } else { (wc, rc) };
-    let w = format!("{}{wc}{}", if wl == rl { "" } else { wl }, if wt == rt { "" } else { wt });
-    let r = format!("{}{rc}{}", if wl == rl { "" } else { rl }, if wt == rt { "" } else { rt });
+    let (wc, rc) = if !we.is_empty() && normalize(we) == normalize(re) {
+        (wrest, rrest)
+    } else {
+        (wc, rc)
+    };
+    let w = format!(
+        "{}{wc}{}",
+        if wl == rl { "" } else { wl },
+        if wt == rt { "" } else { wt }
+    );
+    let r = format!(
+        "{}{rc}{}",
+        if wl == rl { "" } else { rl },
+        if wt == rt { "" } else { rt }
+    );
     (w, r)
 }
 
 /// Petits mots grammaticaux : jamais proposés pour le vocabulaire.
 const STOPWORDS: &[&str] = &[
-    "le", "la", "les", "un", "une", "des", "du", "de", "et", "ou", "en", "au", "aux", "à", "a", "il", "elle", "ils",
-    "elles", "on", "nous", "vous", "je", "tu", "ce", "cet", "cette", "ces", "que", "qui", "quoi", "ne", "pas", "par",
-    "pour", "sur", "dans", "avec", "sans", "est", "sont", "mais", "donc", "car", "ni", "se", "sa", "son", "ses",
-    "leur", "leurs", "mon", "ma", "mes", "ton", "ta", "tes", "notre", "votre", "nos", "vos", "y", "été", "être",
-    "avoir", "plus", "moins", "très", "bien",
+    "le", "la", "les", "un", "une", "des", "du", "de", "et", "ou", "en", "au", "aux", "à", "a",
+    "il", "elle", "ils", "elles", "on", "nous", "vous", "je", "tu", "ce", "cet", "cette", "ces",
+    "que", "qui", "quoi", "ne", "pas", "par", "pour", "sur", "dans", "avec", "sans", "est", "sont",
+    "mais", "donc", "car", "ni", "se", "sa", "son", "ses", "leur", "leurs", "mon", "ma", "mes",
+    "ton", "ta", "tes", "notre", "votre", "nos", "vos", "y", "été", "être", "avoir", "plus",
+    "moins", "très", "bien",
 ];
 
 /// Un terme corrigé mérite-t-il d'être proposé pour le vocabulaire ?
@@ -425,7 +505,9 @@ pub fn is_vocabulary_candidate(term: &str) -> bool {
 /// Le vocabulaire contient-il déjà ce terme (comparaison insensible à la casse) ?
 pub fn vocabulary_contains(vocabulary: &str, term: &str) -> bool {
     let t = normalize(term.trim());
-    vocabulary.split([',', ';', '\n']).any(|v| normalize(v.trim().trim_end_matches('.')) == t)
+    vocabulary
+        .split([',', ';', '\n'])
+        .any(|v| normalize(v.trim().trim_end_matches('.')) == t)
 }
 
 /// Ajoute un terme au vocabulaire (séparé par une virgule), sans doublon.
@@ -449,7 +531,12 @@ mod tests {
     use super::*;
 
     fn words(spec: &[(&str, f32)]) -> Vec<WordConfidence> {
-        spec.iter().map(|(w, p)| WordConfidence { word: w.to_string(), probability: *p }).collect()
+        spec.iter()
+            .map(|(w, p)| WordConfidence {
+                word: w.to_string(),
+                probability: *p,
+            })
+            .collect()
     }
 
     #[test]
@@ -465,11 +552,23 @@ mod tests {
     fn dictionnaire_depuis_le_vocabulaire() {
         let d = Dictionary::new(
             "Ex. : Murmure, Kubernetes, Mme Lefèvre, RGPD, infirmation\nUne phrase de style bien trop longue pour un terme.",
-            &[Replacement { from: "l 12 32 2".into(), to: "L. 1232-2".into() }],
+            &[Replacement {
+                from: "l 12 32 2".into(),
+                to: "L. 1232-2".into(),
+            }],
         );
         let names: Vec<_> = d.terms.iter().map(|t| t.text.as_str()).collect();
         // « RGPD » (4 caractères) est trop court pour une correction approximative.
-        assert_eq!(names, ["Murmure", "Kubernetes", "Mme Lefèvre", "infirmation", "L. 1232-2"]);
+        assert_eq!(
+            names,
+            [
+                "Murmure",
+                "Kubernetes",
+                "Mme Lefèvre",
+                "infirmation",
+                "L. 1232-2"
+            ]
+        );
     }
 
     #[test]
@@ -488,7 +587,10 @@ mod tests {
         ]);
         let (out, fixes) = correct_low_confidence(text, &w, &dict, LOW_CONFIDENCE);
         // Le premier mot (douteux) est corrigé, élision conservée ; le second (sûr) reste intact.
-        assert_eq!(out, "Nous sollicitons l'infirmation du jugement. Une affirmation claire.");
+        assert_eq!(
+            out,
+            "Nous sollicitons l'infirmation du jugement. Une affirmation claire."
+        );
         assert_eq!(fixes.len(), 1);
         assert_eq!(fixes[0].from, "l'affirmation");
         assert_eq!(fixes[0].to, "l'infirmation");
@@ -498,14 +600,29 @@ mod tests {
     fn respecte_les_seuils_de_longueur_et_l_ambiguite() {
         // « Batimex » / « Batiment » : 2 éditions mais 7 caractères → 1 seule tolérée.
         let dict = Dictionary::new("Batimex", &[]);
-        let (out, _) = correct_low_confidence("la société Batiment", &words(&[("la", 0.9), ("société", 0.9), ("Batiment", 0.1)]), &dict, 0.45);
+        let (out, _) = correct_low_confidence(
+            "la société Batiment",
+            &words(&[("la", 0.9), ("société", 0.9), ("Batiment", 0.1)]),
+            &dict,
+            0.45,
+        );
         assert_eq!(out, "la société Batiment");
         // « Batimax » : 1 édition → corrigé.
-        let (out, _) = correct_low_confidence("la société Batimax.", &words(&[("la", 0.9), ("société", 0.9), ("Batimax.", 0.2)]), &dict, 0.45);
+        let (out, _) = correct_low_confidence(
+            "la société Batimax.",
+            &words(&[("la", 0.9), ("société", 0.9), ("Batimax.", 0.2)]),
+            &dict,
+            0.45,
+        );
         assert_eq!(out, "la société Batimex.");
         // Deux termes à égale distance : aucune correction.
         let dict = Dictionary::new("Dupont, Dupond", &[]);
-        let (out, fixes) = correct_low_confidence("M. Dupons", &words(&[("M.", 0.9), ("Dupons", 0.1)]), &dict, 0.45);
+        let (out, fixes) = correct_low_confidence(
+            "M. Dupons",
+            &words(&[("M.", 0.9), ("Dupons", 0.1)]),
+            &dict,
+            0.45,
+        );
         assert_eq!(out, "M. Dupons");
         assert!(fixes.is_empty());
     }
@@ -513,8 +630,16 @@ mod tests {
     #[test]
     fn termes_de_plusieurs_mots_et_majuscules() {
         let dict = Dictionary::new("Mme Lefebvre, mise en état", &[]);
-        let w = words(&[("Bonjour", 0.99), ("Mme", 0.9), ("Lefèvre,", 0.3), ("Mise", 0.4), ("en", 0.9), ("étang.", 0.2)]);
-        let (out, fixes) = correct_low_confidence("Bonjour Mme Lefèvre, Mise en étang.", &w, &dict, 0.45);
+        let w = words(&[
+            ("Bonjour", 0.99),
+            ("Mme", 0.9),
+            ("Lefèvre,", 0.3),
+            ("Mise", 0.4),
+            ("en", 0.9),
+            ("étang.", 0.2),
+        ]);
+        let (out, fixes) =
+            correct_low_confidence("Bonjour Mme Lefèvre, Mise en étang.", &w, &dict, 0.45);
         assert_eq!(out, "Bonjour Mme Lefebvre, Mise en état.");
         assert_eq!(fixes.len(), 2);
     }
@@ -523,7 +648,8 @@ mod tests {
     fn mots_non_alignes_jamais_touches() {
         // Ponctuation dictée convertie, mot absent des mots Whisper : pas de confiance, pas de correction.
         let dict = Dictionary::new("infirmation", &[]);
-        let (out, _) = correct_low_confidence("l'affirmation", &words(&[("autre", 0.1)]), &dict, 0.45);
+        let (out, _) =
+            correct_low_confidence("l'affirmation", &words(&[("autre", 0.1)]), &dict, 0.45);
         assert_eq!(out, "l'affirmation");
         let (out, _) = correct_low_confidence("l'affirmation", &[], &dict, 0.45);
         assert_eq!(out, "l'affirmation");
@@ -534,7 +660,8 @@ mod tests {
         use crate::engine::Transcript;
         use crate::settings::Settings;
         let t = Transcript {
-            text: " Nous sollicitons l'information du jugement point à la ligne Article L 12 32 2.".into(),
+            text: " Nous sollicitons l'information du jugement point à la ligne Article L 12 32 2."
+                .into(),
             words: words(&[
                 ("Nous", 0.99),
                 ("sollicitons", 0.97),
@@ -554,28 +681,56 @@ mod tests {
         };
         let s = Settings {
             initial_prompt: "infirmation".into(),
-            replacements: vec![Replacement { from: "L 12 32 2".into(), to: "L. 1232-2".into() }],
+            replacements: vec![Replacement {
+                from: "L 12 32 2".into(),
+                to: "L. 1232-2".into(),
+            }],
             ..Settings::default()
         };
         let p = finalize(&t, &s, true);
-        assert_eq!(p.raw_text, "Nous sollicitons l'information du jugement point à la ligne Article L 12 32 2.");
+        assert_eq!(
+            p.raw_text,
+            "Nous sollicitons l'information du jugement point à la ligne Article L 12 32 2."
+        );
         // Le point final vient de Whisper, pas de la dictée : ignoré (dictée ponctuée à la voix).
-        assert_eq!(p.text, "Nous sollicitons l'infirmation du jugement.\nArticle L. 1232-2");
+        assert_eq!(
+            p.text,
+            "Nous sollicitons l'infirmation du jugement.\nArticle L. 1232-2"
+        );
         assert_eq!(p.auto_corrections.len(), 1);
         // Réglage coupé : seule la règle s'applique.
-        let p = finalize(&t, &Settings { auto_correct: false, ..s }, true);
+        let p = finalize(
+            &t,
+            &Settings {
+                auto_correct: false,
+                ..s
+            },
+            true,
+        );
         assert!(p.text.contains("l'information") && p.text.contains("L. 1232-2"));
     }
 
     #[test]
     fn regles_de_remplacement() {
         let rules = [
-            Replacement { from: "L 1232-2".into(), to: "L. 1232-2".into() },
-            Replacement { from: "chat".into(), to: "CHAT".into() },
-            Replacement { from: "  ".into(), to: "x".into() },
+            Replacement {
+                from: "L 1232-2".into(),
+                to: "L. 1232-2".into(),
+            },
+            Replacement {
+                from: "chat".into(),
+                to: "CHAT".into(),
+            },
+            Replacement {
+                from: "  ".into(),
+                to: "x".into(),
+            },
         ];
         assert_eq!(
-            apply_replacements("aux articles l 1232-2 et suivants, le chat et les chats", &rules),
+            apply_replacements(
+                "aux articles l 1232-2 et suivants, le chat et les chats",
+                &rules
+            ),
             "aux articles L. 1232-2 et suivants, le CHAT et les chats"
         );
     }
@@ -583,25 +738,52 @@ mod tests {
     #[test]
     fn diff_des_corrections() {
         assert_eq!(
-            word_diff("Nous sollicitons l'affirmation du jugement.", "Nous sollicitons l'infirmation du jugement."),
-            vec![TermChange { wrong: "affirmation".into(), right: "infirmation".into() }]
+            word_diff(
+                "Nous sollicitons l'affirmation du jugement.",
+                "Nous sollicitons l'infirmation du jugement."
+            ),
+            vec![TermChange {
+                wrong: "affirmation".into(),
+                right: "infirmation".into()
+            }]
         );
         assert_eq!(
-            word_diff("prévue aux articles L 12 cent trente 2 et suivants", "prévue aux articles L. 1232-2 et suivants"),
-            vec![TermChange { wrong: "L 12 cent trente 2".into(), right: "L. 1232-2".into() }]
+            word_diff(
+                "prévue aux articles L 12 cent trente 2 et suivants",
+                "prévue aux articles L. 1232-2 et suivants"
+            ),
+            vec![TermChange {
+                wrong: "L 12 cent trente 2".into(),
+                right: "L. 1232-2".into()
+            }]
         );
         // Ponctuation commune retirée ; deux corrections distinctes.
         assert_eq!(
-            word_diff("Le dossier Lefèvre contre Batimax.", "Le dossier Lefebvre contre Batimex."),
+            word_diff(
+                "Le dossier Lefèvre contre Batimax.",
+                "Le dossier Lefebvre contre Batimex."
+            ),
             vec![
-                TermChange { wrong: "Lefèvre".into(), right: "Lefebvre".into() },
-                TermChange { wrong: "Batimax".into(), right: "Batimex".into() },
+                TermChange {
+                    wrong: "Lefèvre".into(),
+                    right: "Lefebvre".into()
+                },
+                TermChange {
+                    wrong: "Batimax".into(),
+                    right: "Batimex".into()
+                },
             ]
         );
         // Ajout ou suppression pure, réécriture complète : rien à apprendre.
         assert!(word_diff("un texte", "un texte complété").is_empty());
         assert!(word_diff("identique", "identique").is_empty());
-        assert!(word_diff("a b c d e f g h", "un tout autre texte qui n'a rien à voir avec").is_empty());
+        assert!(
+            word_diff(
+                "a b c d e f g h",
+                "un tout autre texte qui n'a rien à voir avec"
+            )
+            .is_empty()
+        );
     }
 
     #[test]
@@ -614,7 +796,10 @@ mod tests {
         assert!(vocabulary_contains("Murmure, Infirmation.", "infirmation"));
         assert_eq!(append_vocabulary("", "Batimex"), "Batimex");
         assert_eq!(append_vocabulary("Murmure", "Batimex"), "Murmure, Batimex");
-        assert_eq!(append_vocabulary("Murmure, Batimex", "batimex"), "Murmure, Batimex");
+        assert_eq!(
+            append_vocabulary("Murmure, Batimex", "batimex"),
+            "Murmure, Batimex"
+        );
     }
 
     /// Banc d'essai des corrections filtrées par la confiance (et de l'aller-retour Opus) :
@@ -641,16 +826,29 @@ mod tests {
         let read_wav = |p: &Path| -> Vec<f32> {
             let r = hound::WavReader::open(p).unwrap();
             assert_eq!(r.spec().sample_rate, 16_000);
-            r.into_samples::<i16>().map(|s| f32::from(s.unwrap()) / 32768.0).collect()
+            r.into_samples::<i16>()
+                .map(|s| f32::from(s.unwrap()) / 32768.0)
+                .collect()
         };
         let engine = LocalEngine::load(&model).unwrap();
-        let prompt = if in_prompt { format!("{vocab} {}", crate::punctuation::PROMPT_FR) } else { crate::punctuation::PROMPT_FR.to_string() };
-        let opts = TranscribeOptions { language: Some("fr".into()), initial_prompt: Some(prompt.trim().to_string()) };
+        let prompt = if in_prompt {
+            format!("{vocab} {}", crate::punctuation::PROMPT_FR)
+        } else {
+            crate::punctuation::PROMPT_FR.to_string()
+        };
+        let opts = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: Some(prompt.trim().to_string()),
+        };
         let dict = Dictionary::new(&vocab, &[]);
-        println!("dictionnaire : {} termes ; vocabulaire dans le prompt : {in_prompt}", dict.len());
+        println!(
+            "dictionnaire : {} termes ; vocabulaire dans le prompt : {in_prompt}",
+            dict.len()
+        );
         let mut out = String::new();
         for corpus in corpora.split(',') {
-            let manifest = std::fs::read_to_string(base.join(corpus).join("manifest.jsonl")).unwrap();
+            let manifest =
+                std::fs::read_to_string(base.join(corpus).join("manifest.jsonl")).unwrap();
             for line in manifest.lines().filter(|l| !l.trim().is_empty()) {
                 let m: serde_json::Value = serde_json::from_str(line).unwrap();
                 let wav = m["wav"].as_str().unwrap();
@@ -672,9 +870,16 @@ mod tests {
                     let o = engine.transcribe_detailed(&back, &opts).unwrap();
                     serde_json::json!({ "bytes": ogg.len(), "raw": crate::pipeline::clean_text(&o.text) })
                 });
-                let doubtful: Vec<String> =
-                    t.words.iter().filter(|w| w.probability < 0.6).map(|w| format!("{} {:.2}", w.word, w.probability)).collect();
-                println!("{corpus}/{wav} ({ms} ms) : {raw}\n  douteux : {}", doubtful.join(" | "));
+                let doubtful: Vec<String> = t
+                    .words
+                    .iter()
+                    .filter(|w| w.probability < 0.6)
+                    .map(|w| format!("{} {:.2}", w.word, w.probability))
+                    .collect();
+                println!(
+                    "{corpus}/{wav} ({ms} ms) : {raw}\n  douteux : {}",
+                    doubtful.join(" | ")
+                );
                 let row = serde_json::json!({
                     "corpus": corpus, "wav": wav, "ref": m["ref"], "dur": m["dur"], "ms": ms, "raw": raw,
                     "words": t.words, "corrected": corrected, "fixes": fixes, "opus": opus,

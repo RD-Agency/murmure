@@ -6,8 +6,9 @@ export type HotkeyMode = "hybrid" | "hold" | "toggle";
 export type PasteMode = "paste" | "clipboard";
 export type WaylandPasteKeys = "ctrl_v" | "ctrl_v_keycode" | "shift_insert" | "type_text";
 export type WaylandPasteBackend = "auto" | "portal" | "ydotool" | "wtype";
+export type OverlayMode = "auto" | "show" | "hide";
 export type Platform = "macos" | "linux" | "windows";
-export type View = "home" | "history" | "settings";
+export type View = "home" | "history" | "language" | "settings";
 
 export interface Settings {
   engine: EngineKind;
@@ -40,6 +41,9 @@ export interface Settings {
   wayland_paste_keys: WaylandPasteKeys;
   /** Linux Wayland : outil de collage (automatique, portail, ydotool, wtype). */
   wayland_paste_backend: WaylandPasteBackend;
+  overlay_mode: OverlayMode;
+  /** null = automatique */
+  paste_delay_ms: number | null;
   /** Mot de validation : retiré en fin de dictée, puis Entrée après le collage */
   submit_word_enabled: boolean;
   submit_words: string[];

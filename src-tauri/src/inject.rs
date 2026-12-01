@@ -31,6 +31,11 @@ const RESTORE_DELAY: Duration = Duration::from_secs(2);
 const SETTLE_DELAY: Duration = Duration::from_millis(40);
 /// Mot de validation : délai entre le collage et Entrée, le temps que l'application insère le texte.
 const SUBMIT_DELAY: Duration = Duration::from_millis(150);
+/// Pause automatique avant le collage quand la pastille vient d'être masquée sous Wayland :
+/// le temps que le compositeur rende le focus à l'application.
+const AUTO_PASTE_DELAY: Duration = Duration::from_millis(300);
+/// Plafond du délai réglable.
+const MAX_PASTE_DELAY_MS: u32 = 3000;
 
 /// Presse-papiers gardé vivant : sous Linux (X11), le contenu appartient au
 /// processus tant que l'objet `Clipboard` existe.
@@ -48,7 +53,9 @@ pub fn remember_last(text: &str) {
 
 /// Copie la dernière dictée dans le presse-papiers. `Ok(false)` : aucune dictée depuis le lancement.
 pub fn copy_last() -> Result<bool, String> {
-    let Some(text) = LAST_TEXT.lock().clone() else { return Ok(false) };
+    let Some(text) = LAST_TEXT.lock().clone() else {
+        return Ok(false);
+    };
     copy_to_clipboard(&text)?;
     Ok(true)
 }
@@ -64,7 +71,9 @@ pub enum Outcome {
     CopiedOnly(String),
 }
 
-fn with_clipboard<T>(f: impl FnOnce(&mut Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
+fn with_clipboard<T>(
+    f: impl FnOnce(&mut Clipboard) -> Result<T, arboard::Error>,
+) -> Result<T, String> {
     let mut guard = CLIPBOARD.lock();
     if guard.is_none() {
         *guard = Some(Clipboard::new().map_err(|e| format!("Presse-papiers inaccessible : {e}"))?);
@@ -96,7 +105,13 @@ pub enum Keys {
 /// Insère `text` selon le mode demandé. `submit` : appuie sur Entrée après le collage (mot de
 /// validation) ; sans effet en mode copie seule ou si le collage a échoué. Un texte vide avec
 /// `submit` envoie seulement Entrée.
-pub fn deliver(app: &AppHandle, text: &str, mode: PasteMode, restore: bool, submit: bool) -> Result<Outcome, String> {
+pub fn deliver(
+    app: &AppHandle,
+    text: &str,
+    mode: PasteMode,
+    restore: bool,
+    submit: bool,
+) -> Result<Outcome, String> {
     match mode {
         PasteMode::Clipboard => {
             if !text.is_empty() {
@@ -114,17 +129,31 @@ pub fn deliver(app: &AppHandle, text: &str, mode: PasteMode, restore: bool, subm
     }
 }
 
+/// Pause avant le collage. Réglage explicite, sinon automatique : 300 ms quand la pastille
+/// vient d'être masquée sous Wayland (le focus doit revenir à l'application), rien ailleurs.
+pub fn paste_delay(setting_ms: Option<u32>, overlay_was_shown: bool, wayland: bool) -> Duration {
+    match setting_ms {
+        Some(ms) => Duration::from_millis(u64::from(ms.min(MAX_PASTE_DELAY_MS))),
+        None if overlay_was_shown && wayland => AUTO_PASTE_DELAY,
+        None => Duration::ZERO,
+    }
+}
+
 /// Outil de collage Wayland choisi dans les réglages.
 fn wayland_paste_backend(app: &AppHandle) -> WaylandPasteBackend {
     use tauri::Manager;
-    app.try_state::<crate::state::AppState>().map(|s| s.settings().wayland_paste_backend).unwrap_or_default()
+    app.try_state::<crate::state::AppState>()
+        .map(|s| s.settings().wayland_paste_backend)
+        .unwrap_or_default()
 }
 
 /// Réglage de collage Wayland courant.
 #[cfg(target_os = "linux")]
 fn wayland_paste_keys(app: &AppHandle) -> crate::settings::WaylandPasteKeys {
     use tauri::Manager;
-    app.try_state::<crate::state::AppState>().map(|s| s.settings().wayland_paste_keys).unwrap_or_default()
+    app.try_state::<crate::state::AppState>()
+        .map(|s| s.settings().wayland_paste_keys)
+        .unwrap_or_default()
 }
 
 fn paste(app: &AppHandle, text: &str, restore: bool, submit: bool) -> Result<Outcome, String> {
@@ -132,7 +161,10 @@ fn paste(app: &AppHandle, text: &str, restore: bool, submit: bool) -> Result<Out
     #[cfg(target_os = "linux")]
     if is_wayland()
         && wayland_paste_keys(app) == crate::settings::WaylandPasteKeys::TypeText
-        && matches!(wayland_paste_backend(app), WaylandPasteBackend::Auto | WaylandPasteBackend::Portal)
+        && matches!(
+            wayland_paste_backend(app),
+            WaylandPasteBackend::Auto | WaylandPasteBackend::Portal
+        )
         && crate::portal::keyboard_ready(app)
     {
         match crate::portal::type_blocking(app, text) {
@@ -167,15 +199,17 @@ fn paste(app: &AppHandle, text: &str, restore: bool, submit: bool) -> Result<Out
     if let Some(prev) = previous {
         // En arrière-plan : la dictée suivante n'attend pas la restauration.
         let text = text.to_owned();
-        let spawned = std::thread::Builder::new().name("murmure-clipboard-restore".into()).spawn(move || {
-            std::thread::sleep(RESTORE_DELAY);
-            // Ne restaure que si personne n'a modifié le presse-papiers entre-temps.
-            if read_clipboard_text().as_deref() == Some(text.as_str())
-                && let Err(e) = copy_to_clipboard(&prev)
-            {
-                log::warn!("restauration du presse-papiers : {e}");
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("murmure-clipboard-restore".into())
+            .spawn(move || {
+                std::thread::sleep(RESTORE_DELAY);
+                // Ne restaure que si personne n'a modifié le presse-papiers entre-temps.
+                if read_clipboard_text().as_deref() == Some(text.as_str())
+                    && let Err(e) = copy_to_clipboard(&prev)
+                {
+                    log::warn!("restauration du presse-papiers : {e}");
+                }
+            });
         if let Err(e) = spawned {
             log::warn!("restauration du presse-papiers : {e}");
         }
@@ -272,7 +306,9 @@ fn enigo_keys(keys: Keys) -> Result<(), String> {
              pour coller automatiquement — le texte est dans le presse-papiers."
                 .to_string()
         }
-        other => format!("Simulation clavier indisponible ({other}) — le texte est dans le presse-papiers."),
+        other => format!(
+            "Simulation clavier indisponible ({other}) — le texte est dans le presse-papiers."
+        ),
     })?;
 
     if keys == Keys::Enter {
@@ -340,7 +376,10 @@ impl YdotoolProbe {
 /// `$XDG_RUNTIME_DIR/.ydotool_socket`, `/run/ydotoold/socket` (service système), `/tmp/.ydotool_socket`.
 /// Murmure lancé depuis le menu du bureau n'hérite pas forcément de `YDOTOOL_SOCKET` : les
 /// emplacements usuels sont donc toujours essayés.
-pub fn ydotool_socket_candidates(env_socket: Option<&std::ffi::OsStr>, runtime_dir: Option<&std::ffi::OsStr>) -> Vec<std::path::PathBuf> {
+pub fn ydotool_socket_candidates(
+    env_socket: Option<&std::ffi::OsStr>,
+    runtime_dir: Option<&std::ffi::OsStr>,
+) -> Vec<std::path::PathBuf> {
     let mut v: Vec<std::path::PathBuf> = Vec::new();
     if let Some(p) = env_socket.filter(|p| !p.is_empty()) {
         v.push(p.into());
@@ -368,7 +407,9 @@ pub fn ydotool_probe() -> YdotoolProbe {
         if !path.exists() {
             continue;
         }
-        let Ok(sock) = std::os::unix::net::UnixDatagram::unbound() else { continue };
+        let Ok(sock) = std::os::unix::net::UnixDatagram::unbound() else {
+            continue;
+        };
         match sock.connect(&path) {
             Ok(()) => return YdotoolProbe::Ready(path),
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -451,11 +492,19 @@ fn keys_wayland(app: &AppHandle, keys: Keys) -> Result<(), String> {
         let _ = app;
         false
     };
-    let env = PasteEnv { wayland: true, portal_ready, ydotoold: ydotoold_reachable(), wtype: in_path("wtype") };
+    let env = PasteEnv {
+        wayland: true,
+        portal_ready,
+        ydotoold: ydotoold_reachable(),
+        wtype: in_path("wtype"),
+    };
     let backend = wayland_paste_backend(app);
     let plan = paste_plan(env, backend);
     if backend != WaylandPasteBackend::Auto && plan.len() != 1 {
-        log::warn!("outil de collage {backend:?} indisponible (ydotool : {}) : ordre automatique", ydotool_probe().code());
+        log::warn!(
+            "outil de collage {backend:?} indisponible (ydotool : {}) : ordre automatique",
+            ydotool_probe().code()
+        );
     }
     for method in plan {
         let res = match method {
@@ -490,7 +539,30 @@ mod tests {
     use PasteMethod::*;
 
     fn env(wayland: bool, portal_ready: bool, ydotoold: bool, wtype: bool) -> PasteEnv {
-        PasteEnv { wayland, portal_ready, ydotoold, wtype }
+        PasteEnv {
+            wayland,
+            portal_ready,
+            ydotoold,
+            wtype,
+        }
+    }
+
+    #[test]
+    fn delai_avant_collage() {
+        // Automatique : seulement quand la pastille vient d'être masquée sous Wayland.
+        assert_eq!(paste_delay(None, true, true), AUTO_PASTE_DELAY);
+        assert_eq!(paste_delay(None, false, true), Duration::ZERO);
+        assert_eq!(paste_delay(None, true, false), Duration::ZERO);
+        // Réglage explicite : appliqué partout, plafonné.
+        assert_eq!(paste_delay(Some(0), true, true), Duration::ZERO);
+        assert_eq!(
+            paste_delay(Some(1000), false, false),
+            Duration::from_millis(1000)
+        );
+        assert_eq!(
+            paste_delay(Some(60_000), false, true),
+            Duration::from_millis(3000)
+        );
     }
 
     fn paste_plan_auto(e: PasteEnv) -> Vec<PasteMethod> {
@@ -504,16 +576,25 @@ mod tests {
         assert_eq!(paste_plan(all, WaylandPasteBackend::Wtype), [Wtype]);
         assert_eq!(paste_plan(all, WaylandPasteBackend::Portal), [Portal]);
         // Outil forcé absent : ordre automatique.
-        assert_eq!(paste_plan(env(true, true, false, true), WaylandPasteBackend::Ydotool), [Portal, Wtype]);
+        assert_eq!(
+            paste_plan(env(true, true, false, true), WaylandPasteBackend::Ydotool),
+            [Portal, Wtype]
+        );
         // Hors Wayland : enigo, quel que soit le réglage.
-        assert_eq!(paste_plan(env(false, true, true, true), WaylandPasteBackend::Ydotool), [Enigo]);
+        assert_eq!(
+            paste_plan(env(false, true, true, true), WaylandPasteBackend::Ydotool),
+            [Enigo]
+        );
     }
 
     #[test]
     fn emplacements_du_socket_ydotool() {
         use std::ffi::OsStr;
         use std::path::PathBuf;
-        let v = ydotool_socket_candidates(Some(OsStr::new("/srv/ydo.sock")), Some(OsStr::new("/run/user/1000")));
+        let v = ydotool_socket_candidates(
+            Some(OsStr::new("/srv/ydo.sock")),
+            Some(OsStr::new("/run/user/1000")),
+        );
         assert_eq!(
             v,
             [
@@ -524,7 +605,13 @@ mod tests {
             ]
         );
         let v = ydotool_socket_candidates(None, None);
-        assert_eq!(v, [PathBuf::from("/run/ydotoold/socket"), PathBuf::from("/tmp/.ydotool_socket")]);
+        assert_eq!(
+            v,
+            [
+                PathBuf::from("/run/ydotoold/socket"),
+                PathBuf::from("/tmp/.ydotool_socket")
+            ]
+        );
     }
 
     #[test]
@@ -536,16 +623,28 @@ mod tests {
 
     #[test]
     fn wayland_ordre_de_repli() {
-        assert_eq!(paste_plan_auto(env(true, true, true, true)), [Portal, Ydotool, Wtype]);
+        assert_eq!(
+            paste_plan_auto(env(true, true, true, true)),
+            [Portal, Ydotool, Wtype]
+        );
         assert_eq!(paste_plan_auto(env(true, true, false, false)), [Portal]);
-        assert_eq!(paste_plan_auto(env(true, false, true, true)), [Ydotool, Wtype]);
+        assert_eq!(
+            paste_plan_auto(env(true, false, true, true)),
+            [Ydotool, Wtype]
+        );
         assert_eq!(paste_plan_auto(env(true, false, false, true)), [Wtype]);
-        assert_eq!(paste_plan_auto(env(true, true, false, true)), [Portal, Wtype]);
+        assert_eq!(
+            paste_plan_auto(env(true, true, false, true)),
+            [Portal, Wtype]
+        );
     }
 
     #[test]
     fn touches_des_outils_de_secours() {
-        assert_eq!(tool_args(Ydotool, Keys::Paste), ["key", "29:1", "47:1", "47:0", "29:0"]);
+        assert_eq!(
+            tool_args(Ydotool, Keys::Paste),
+            ["key", "29:1", "47:1", "47:0", "29:0"]
+        );
         assert_eq!(tool_args(Ydotool, Keys::Enter), ["key", "28:1", "28:0"]);
         assert_eq!(tool_args(Wtype, Keys::Enter), ["-k", "Return"]);
         assert!(tool_args(Enigo, Keys::Enter).is_empty());

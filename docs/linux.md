@@ -100,10 +100,15 @@ L'accord pour le clavier est mémorisé jusqu'à ce que vous le révoquiez.
 Le collage essaie, dans l'ordre : le portail, puis `ydotool` si son démon tourne, puis `wtype`. Si rien
 ne fonctionne, le texte est copié et une notification vous invite à le coller avec Ctrl+V.
 
-Certaines applications KDE (KMail, KWrite) ne reçoivent pas le collage envoyé par le portail, alors que
-celui-ci répond sans erreur. Dans ce cas, installez `ydotool` (section suivante) puis choisissez
-« ydotool » dans Réglages › Insertion du texte › Outil de collage : Murmure colle alors toujours par
-`ydotool`. Le réglage indique si `ydotool` est prêt, et sinon pourquoi.
+La pastille est masquée sous Wayland (Réglages › Général › Pastille pendant la dictée, « Automatique ») :
+le bureau, KWin notamment, lui donnait le focus à son affichage, et le collage partait dans la pastille au
+lieu de l'application (KMail, KWrite). L'état de la dictée s'affiche dans l'icône de la barre système, et
+les erreurs (« Rien entendu »…) en notification du bureau (`notify-send`). Si vous réaffichez la pastille,
+Murmure la masque juste avant de coller, puis attend 300 ms que le focus revienne.
+
+Si le texte n'arrive toujours pas dans une application, augmentez Réglages › Insertion du texte › Délai
+avant collage (0,5 s ou 1 s), ou choisissez « ydotool » comme outil de collage (installation dans la
+section suivante). Le réglage indique si `ydotool` est prêt, et sinon pourquoi.
 
 Sous Wayland, Échap n'annule pas une dictée : Murmure ne capte pas le clavier en dehors du raccourci.
 
