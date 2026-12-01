@@ -57,6 +57,8 @@ const DEFAULT_SETTINGS: Settings = {
   restore_clipboard: true,
   wayland_paste_keys: "ctrl_v",
   wayland_paste_backend: "auto",
+  overlay_mode: "auto",
+  paste_delay_ms: null,
   submit_word_enabled: false,
   submit_words: ["terminé", "envoyer"],
   sounds: true,

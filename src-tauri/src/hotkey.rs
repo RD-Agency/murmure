@@ -55,7 +55,13 @@ pub struct HotkeyMachine {
 
 impl HotkeyMachine {
     /// `recording` : une dictée est-elle en cours d'enregistrement au moment de l'événement ?
-    pub fn on_event(&mut self, mode: HotkeyMode, ev: KeyEvent, now: Instant, recording: bool) -> Action {
+    pub fn on_event(
+        &mut self,
+        mode: HotkeyMode,
+        ev: KeyEvent,
+        now: Instant,
+        recording: bool,
+    ) -> Action {
         match ev {
             KeyEvent::Pressed => {
                 // Auto-répétition : la touche est déjà enfoncée.
@@ -65,7 +71,11 @@ impl HotkeyMachine {
                 match mode {
                     HotkeyMode::Toggle => {
                         self.press = Press::Inert;
-                        if recording { Action::Stop } else { Action::Start }
+                        if recording {
+                            Action::Stop
+                        } else {
+                            Action::Start
+                        }
                     }
                     HotkeyMode::Hold | HotkeyMode::Hybrid => {
                         if recording {
@@ -114,14 +124,24 @@ fn handle_main_shortcut(app: &AppHandle, event: ShortcutEvent) {
 
 /// Appui / relâchement du raccourci principal, quelle que soit sa source (plugin X11 ou portail).
 pub fn on_key_event(app: &AppHandle, ev: KeyEvent) {
-    let Some(state) = app.try_state::<AppState>() else { return };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     let mode = state.settings.lock().hotkey_mode;
     let recording = state.is_recording();
-    let action = state.hotkey.lock().on_event(mode, ev, Instant::now(), recording);
+    let action = state
+        .hotkey
+        .lock()
+        .on_event(mode, ev, Instant::now(), recording);
     log::debug!("raccourci {ev:?} (mode {}) → {action:?}", mode_name(mode));
     match action {
         Action::None => {}
-        Action::Start => pipeline::send(app, Command::Start { hands_free: mode == HotkeyMode::Toggle }),
+        Action::Start => pipeline::send(
+            app,
+            Command::Start {
+                hands_free: mode == HotkeyMode::Toggle,
+            },
+        ),
         Action::Stop => pipeline::send(app, Command::Stop),
         Action::HandsFree => pipeline::send(app, Command::HandsFree),
     }
@@ -182,7 +202,9 @@ pub fn apply(app: &AppHandle, accelerator: &str) -> Result<(), String> {
         log::warn!("désenregistrement de l'ancien raccourci : {e}");
     }
     reset_machine(app);
-    let result = gs.on_shortcut(new, |app, _shortcut, event| handle_main_shortcut(app, event));
+    let result = gs.on_shortcut(new, |app, _shortcut, event| {
+        handle_main_shortcut(app, event)
+    });
     match result {
         Ok(()) => {
             log::info!("raccourci global enregistré : {}", new.into_string());
@@ -190,7 +212,10 @@ pub fn apply(app: &AppHandle, accelerator: &str) -> Result<(), String> {
             Ok(())
         }
         Err(e) => {
-            log::error!("enregistrement du raccourci « {} » : {e}", accelerator.trim());
+            log::error!(
+                "enregistrement du raccourci « {} » : {e}",
+                accelerator.trim()
+            );
             Err(format!(
                 "Impossible d'utiliser le raccourci « {} » : il est peut-être déjà pris par une autre application ({e}).",
                 accelerator.trim()
@@ -266,41 +291,84 @@ mod tests {
 
     #[test]
     fn hybrid_long_hold_is_push_to_talk() {
-        assert_eq!(run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 1200)]), [Action::Start, Action::Stop]);
+        assert_eq!(
+            run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 1200)]),
+            [Action::Start, Action::Stop]
+        );
     }
 
     #[test]
     fn hybrid_threshold_is_inclusive() {
-        assert_eq!(run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 300)]), [Action::Start, Action::Stop]);
-        assert_eq!(run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 299)]), [Action::Start, Action::HandsFree]);
+        assert_eq!(
+            run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 300)]),
+            [Action::Start, Action::Stop]
+        );
+        assert_eq!(
+            run(HotkeyMode::Hybrid, &[(Pressed, 0), (Released, 299)]),
+            [Action::Start, Action::HandsFree]
+        );
     }
 
     #[test]
     fn hybrid_tap_then_second_press_stops() {
         let got = run(
             HotkeyMode::Hybrid,
-            &[(Pressed, 0), (Released, 120), (Pressed, 4000), (Released, 4100)],
+            &[
+                (Pressed, 0),
+                (Released, 120),
+                (Pressed, 4000),
+                (Released, 4100),
+            ],
         );
-        assert_eq!(got, [Action::Start, Action::HandsFree, Action::Stop, Action::None]);
+        assert_eq!(
+            got,
+            [Action::Start, Action::HandsFree, Action::Stop, Action::None]
+        );
     }
 
     #[test]
     fn hybrid_second_press_held_long_still_only_stops() {
         let got = run(
             HotkeyMode::Hybrid,
-            &[(Pressed, 0), (Released, 100), (Pressed, 2000), (Released, 3000)],
+            &[
+                (Pressed, 0),
+                (Released, 100),
+                (Pressed, 2000),
+                (Released, 3000),
+            ],
         );
-        assert_eq!(got, [Action::Start, Action::HandsFree, Action::Stop, Action::None]);
+        assert_eq!(
+            got,
+            [Action::Start, Action::HandsFree, Action::Stop, Action::None]
+        );
     }
 
     #[test]
     fn auto_repeat_is_ignored() {
         let got = run(
             HotkeyMode::Hybrid,
-            &[(Pressed, 0), (Pressed, 30), (Pressed, 60), (Pressed, 500), (Released, 900)],
+            &[
+                (Pressed, 0),
+                (Pressed, 30),
+                (Pressed, 60),
+                (Pressed, 500),
+                (Released, 900),
+            ],
         );
-        assert_eq!(got, [Action::Start, Action::None, Action::None, Action::None, Action::Stop]);
-        let got = run(HotkeyMode::Toggle, &[(Pressed, 0), (Pressed, 40), (Released, 80)]);
+        assert_eq!(
+            got,
+            [
+                Action::Start,
+                Action::None,
+                Action::None,
+                Action::None,
+                Action::Stop
+            ]
+        );
+        let got = run(
+            HotkeyMode::Toggle,
+            &[(Pressed, 0), (Pressed, 40), (Released, 80)],
+        );
         assert_eq!(got, [Action::Start, Action::None, Action::None]);
     }
 
@@ -308,12 +376,28 @@ mod tests {
     fn hybrid_release_after_cancel_restarts_cleanly() {
         let t0 = Instant::now();
         let mut m = HotkeyMachine::default();
-        assert_eq!(m.on_event(HotkeyMode::Hybrid, Pressed, t0, false), Action::Start);
+        assert_eq!(
+            m.on_event(HotkeyMode::Hybrid, Pressed, t0, false),
+            Action::Start
+        );
         // Échap a annulé pendant le maintien : le Stop émis est ignoré par le pipeline.
-        let a = m.on_event(HotkeyMode::Hybrid, Released, t0 + Duration::from_millis(900), false);
+        let a = m.on_event(
+            HotkeyMode::Hybrid,
+            Released,
+            t0 + Duration::from_millis(900),
+            false,
+        );
         assert_eq!(a, Action::Stop);
         // Le prochain appui redémarre normalement.
-        assert_eq!(m.on_event(HotkeyMode::Hybrid, Pressed, t0 + Duration::from_secs(2), false), Action::Start);
+        assert_eq!(
+            m.on_event(
+                HotkeyMode::Hybrid,
+                Pressed,
+                t0 + Duration::from_secs(2),
+                false
+            ),
+            Action::Start
+        );
     }
 
     #[test]
@@ -321,16 +405,35 @@ mod tests {
         // Le relâchement arrive alors que le pipeline n'a pas encore démarré l'enregistrement.
         let t0 = Instant::now();
         let mut m = HotkeyMachine::default();
-        assert_eq!(m.on_event(HotkeyMode::Hybrid, Pressed, t0, false), Action::Start);
-        let a = m.on_event(HotkeyMode::Hybrid, Released, t0 + Duration::from_millis(20), false);
+        assert_eq!(
+            m.on_event(HotkeyMode::Hybrid, Pressed, t0, false),
+            Action::Start
+        );
+        let a = m.on_event(
+            HotkeyMode::Hybrid,
+            Released,
+            t0 + Duration::from_millis(20),
+            false,
+        );
         assert_eq!(a, Action::HandsFree);
     }
 
     #[test]
     fn hold_mode() {
-        assert_eq!(run(HotkeyMode::Hold, &[(Pressed, 0), (Released, 50)]), [Action::Start, Action::Stop]);
         assert_eq!(
-            run(HotkeyMode::Hold, &[(Pressed, 0), (Released, 2000), (Pressed, 3000), (Released, 3500)]),
+            run(HotkeyMode::Hold, &[(Pressed, 0), (Released, 50)]),
+            [Action::Start, Action::Stop]
+        );
+        assert_eq!(
+            run(
+                HotkeyMode::Hold,
+                &[
+                    (Pressed, 0),
+                    (Released, 2000),
+                    (Pressed, 3000),
+                    (Released, 3500)
+                ]
+            ),
             [Action::Start, Action::Stop, Action::Start, Action::Stop]
         );
     }
@@ -339,17 +442,31 @@ mod tests {
     fn hold_mode_press_while_recording_from_ui_stops() {
         let t0 = Instant::now();
         let mut m = HotkeyMachine::default();
-        assert_eq!(m.on_event(HotkeyMode::Hold, Pressed, t0, true), Action::Stop);
-        assert_eq!(m.on_event(HotkeyMode::Hold, Released, t0, false), Action::None);
+        assert_eq!(
+            m.on_event(HotkeyMode::Hold, Pressed, t0, true),
+            Action::Stop
+        );
+        assert_eq!(
+            m.on_event(HotkeyMode::Hold, Released, t0, false),
+            Action::None
+        );
     }
 
     #[test]
     fn toggle_mode() {
         let got = run(
             HotkeyMode::Toggle,
-            &[(Pressed, 0), (Released, 50), (Pressed, 3000), (Released, 3050)],
+            &[
+                (Pressed, 0),
+                (Released, 50),
+                (Pressed, 3000),
+                (Released, 3050),
+            ],
         );
-        assert_eq!(got, [Action::Start, Action::None, Action::Stop, Action::None]);
+        assert_eq!(
+            got,
+            [Action::Start, Action::None, Action::Stop, Action::None]
+        );
     }
 
     #[test]

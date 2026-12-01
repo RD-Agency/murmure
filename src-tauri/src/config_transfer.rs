@@ -76,7 +76,9 @@ pub fn export(s: &Settings, api_key: Option<&str>) -> ConfigFile {
     let secrets = api_key
         .map(str::trim)
         .filter(|k| !k.is_empty())
-        .map(|k| Secrets { remote_api_key: Some(k.to_string()) });
+        .map(|k| Secrets {
+            remote_api_key: Some(k.to_string()),
+        });
     ConfigFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -89,11 +91,13 @@ pub fn export(s: &Settings, api_key: Option<&str>) -> ConfigFile {
 
 /// Lit et vérifie un fichier de réglages.
 pub fn parse(raw: &str) -> Result<ConfigFile, String> {
-    let value: Value = serde_json::from_str(raw).map_err(|e| format!("Fichier illisible : ce n'est pas du JSON valide ({e})."))?;
+    let value: Value = serde_json::from_str(raw)
+        .map_err(|e| format!("Fichier illisible : ce n'est pas du JSON valide ({e})."))?;
     if value.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err("Ce fichier n'est pas un export de réglages de Murmure.".into());
     }
-    let file: ConfigFile = serde_json::from_value(value).map_err(|e| format!("Fichier de réglages incomplet : {e}."))?;
+    let file: ConfigFile = serde_json::from_value(value)
+        .map_err(|e| format!("Fichier de réglages incomplet : {e}."))?;
     if file.version == 0 || file.version > VERSION {
         return Err(format!(
             "Ce fichier vient d'une version plus récente de Murmure (format {}) : mettez Murmure à jour.",
@@ -115,10 +119,14 @@ pub fn merge(current: &Settings, file: &ConfigFile) -> Result<Imported, String> 
         }
         map.insert(key.clone(), value.clone());
     }
-    let settings: Settings =
-        serde_json::from_value(Value::Object(map)).map_err(|e| format!("Valeur invalide dans le fichier : {e}."))?;
+    let settings: Settings = serde_json::from_value(Value::Object(map))
+        .map_err(|e| format!("Valeur invalide dans le fichier : {e}."))?;
     crate::hotkey::validate(&settings.hotkey)?;
-    let api_key = file.secrets.as_ref().and_then(|s| s.remote_api_key.clone()).filter(|k| !k.trim().is_empty());
+    let api_key = file
+        .secrets
+        .as_ref()
+        .and_then(|s| s.remote_api_key.clone())
+        .filter(|k| !k.trim().is_empty());
     Ok(Imported { settings, api_key })
 }
 
@@ -148,7 +156,8 @@ pub fn write(path: &Path, file: &ConfigFile) -> Result<(), String> {
 }
 
 pub fn read(path: &Path) -> Result<ConfigFile, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("Impossible de lire {} : {e}", path.display()))?;
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| format!("Impossible de lire {} : {e}", path.display()))?;
     parse(&raw)
 }
 
@@ -168,14 +177,20 @@ fn parse_args(args: &[String]) -> Option<Cli> {
             if a == flag {
                 Some(args.get(i + 1).filter(|v| !v.starts_with("--")).cloned())
             } else {
-                a.strip_prefix(&prefix).map(|v| Some(v.to_string()).filter(|v| !v.is_empty()))
+                a.strip_prefix(&prefix)
+                    .map(|v| Some(v.to_string()).filter(|v| !v.is_empty()))
             }
         })
     };
     if let Some(path) = value_of(EXPORT_ARG) {
         return Some(match path {
-            Some(p) => Cli::Export { path: p.into(), with_secrets: args.iter().any(|a| a == WITH_SECRETS_ARG) },
-            None => Cli::Usage(format!("Usage : murmure {EXPORT_ARG} fichier.json [{WITH_SECRETS_ARG}]")),
+            Some(p) => Cli::Export {
+                path: p.into(),
+                with_secrets: args.iter().any(|a| a == WITH_SECRETS_ARG),
+            },
+            None => Cli::Usage(format!(
+                "Usage : murmure {EXPORT_ARG} fichier.json [{WITH_SECRETS_ARG}]"
+            )),
         });
     }
     value_of(IMPORT_ARG).map(|path| match path {
@@ -199,13 +214,19 @@ pub fn cli(args: &[String]) -> Option<i32> {
         }
         Cli::Export { path, with_secrets } => {
             let current = settings::load(&config_dir);
-            let key = if with_secrets { settings::get_api_key() } else { None };
+            let key = if with_secrets {
+                settings::get_api_key()
+            } else {
+                None
+            };
             let file = export(&current, key.as_deref());
             match write(&path, &file) {
                 Ok(()) => {
                     println!("Réglages exportés : {}", path.display());
                     if file.secrets.is_some() {
-                        println!("Le fichier contient la clé API du serveur : conservez-le en lieu sûr.");
+                        println!(
+                            "Le fichier contient la clé API du serveur : conservez-le en lieu sûr."
+                        );
                     } else if with_secrets {
                         println!("Aucune clé API enregistrée : rien de secret n'a été exporté.");
                     }
@@ -240,7 +261,9 @@ pub fn cli(args: &[String]) -> Option<i32> {
                     }
                 }
             }
-            println!("Si Murmure est ouvert, quittez-le et relancez-le pour appliquer les réglages.");
+            println!(
+                "Si Murmure est ouvert, quittez-le et relancez-le pour appliquer les réglages."
+            );
             0
         }
     })
@@ -252,7 +275,10 @@ mod tests {
     use crate::settings::{EngineKind, HotkeyMode};
 
     fn args(list: &[&str]) -> Vec<String> {
-        std::iter::once("murmure").chain(list.iter().copied()).map(String::from).collect()
+        std::iter::once("murmure")
+            .chain(list.iter().copied())
+            .map(String::from)
+            .collect()
     }
 
     fn sample() -> Settings {
@@ -274,7 +300,11 @@ mod tests {
         assert_eq!(file.format, FORMAT);
         assert_eq!(file.version, VERSION);
         assert!(file.secrets.is_none() && !json.contains("secrets"));
-        assert!(!json.contains("jeton") && !json.contains("wayland_restore_token") && !json.contains("onboarding_done"));
+        assert!(
+            !json.contains("jeton")
+                && !json.contains("wayland_restore_token")
+                && !json.contains("onboarding_done")
+        );
         assert_eq!(file.settings["engine"], "remote");
         assert_eq!(file.settings["submit_word_enabled"], true);
     }
@@ -282,7 +312,12 @@ mod tests {
     #[test]
     fn export_avec_secret_explicite() {
         let file = export(&sample(), Some(" sk-123 "));
-        assert_eq!(file.secrets, Some(Secrets { remote_api_key: Some("sk-123".into()) }));
+        assert_eq!(
+            file.secrets,
+            Some(Secrets {
+                remote_api_key: Some("sk-123".into())
+            })
+        );
         // Clé vide : pas de bloc secrets.
         assert!(export(&sample(), Some("  ")).secrets.is_none());
     }
@@ -290,7 +325,11 @@ mod tests {
     #[test]
     fn aller_retour_sur_un_autre_poste() {
         let raw = serde_json::to_string_pretty(&export(&sample(), Some("sk-123"))).unwrap();
-        let other = Settings { onboarding_done: false, wayland_restore_token: Some("autre".into()), ..Settings::default() };
+        let other = Settings {
+            onboarding_done: false,
+            wayland_restore_token: Some("autre".into()),
+            ..Settings::default()
+        };
         let imported = merge(&other, &parse(&raw).unwrap()).unwrap();
         assert_eq!(imported.settings.engine, EngineKind::Remote);
         assert_eq!(imported.settings.hotkey_mode, HotkeyMode::Toggle);
@@ -298,16 +337,25 @@ mod tests {
         assert_eq!(imported.api_key.as_deref(), Some("sk-123"));
         // Propres au poste : conservés.
         assert!(!imported.settings.onboarding_done);
-        assert_eq!(imported.settings.wayland_restore_token.as_deref(), Some("autre"));
+        assert_eq!(
+            imported.settings.wayland_restore_token.as_deref(),
+            Some("autre")
+        );
     }
 
     #[test]
     fn import_partiel_et_champs_inconnus() {
         let raw = r#"{"format":"murmure-config","version":1,"settings":{"language":"en","reglage_futur":42,"onboarding_done":true}}"#;
-        let current = Settings { sounds: false, ..Settings::default() };
+        let current = Settings {
+            sounds: false,
+            ..Settings::default()
+        };
         let imported = merge(&current, &parse(raw).unwrap()).unwrap();
         assert_eq!(imported.settings.language, "en");
-        assert!(!imported.settings.sounds, "un champ absent garde la valeur actuelle");
+        assert!(
+            !imported.settings.sounds,
+            "un champ absent garde la valeur actuelle"
+        );
         assert!(!imported.settings.onboarding_done);
         assert!(imported.api_key.is_none());
     }
@@ -315,12 +363,21 @@ mod tests {
     #[test]
     fn import_refuse() {
         assert!(parse("pas du json").unwrap_err().contains("JSON"));
-        assert!(parse(r#"{"engine":"local"}"#).unwrap_err().contains("pas un export"));
+        assert!(
+            parse(r#"{"engine":"local"}"#)
+                .unwrap_err()
+                .contains("pas un export")
+        );
         let future = r#"{"format":"murmure-config","version":99,"settings":{}}"#;
         assert!(parse(future).unwrap_err().contains("plus récente"));
         let bad = r#"{"format":"murmure-config","version":1,"settings":{"engine":"nuage"}}"#;
-        assert!(merge(&Settings::default(), &parse(bad).unwrap()).unwrap_err().contains("Valeur invalide"));
-        let bad_hotkey = r#"{"format":"murmure-config","version":1,"settings":{"hotkey":"Alt+Pomme"}}"#;
+        assert!(
+            merge(&Settings::default(), &parse(bad).unwrap())
+                .unwrap_err()
+                .contains("Valeur invalide")
+        );
+        let bad_hotkey =
+            r#"{"format":"murmure-config","version":1,"settings":{"hotkey":"Alt+Pomme"}}"#;
         assert!(merge(&Settings::default(), &parse(bad_hotkey).unwrap()).is_err());
     }
 
@@ -333,10 +390,16 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
         }
         let back = read(&path).unwrap();
-        assert_eq!(back.settings["remote_endpoint"], "https://stt.exemple.fr/v1/audio/transcriptions");
+        assert_eq!(
+            back.settings["remote_endpoint"],
+            "https://stt.exemple.fr/v1/audio/transcriptions"
+        );
         assert!(!dir.join("reglages.json.tmp").exists());
         std::fs::remove_dir_all(dir).ok();
     }
@@ -347,14 +410,31 @@ mod tests {
         assert_eq!(parse_args(&args(&["--hidden"])), None);
         assert_eq!(
             parse_args(&args(&["--export-config", "a.json"])),
-            Some(Cli::Export { path: "a.json".into(), with_secrets: false })
+            Some(Cli::Export {
+                path: "a.json".into(),
+                with_secrets: false
+            })
         );
         assert_eq!(
             parse_args(&args(&["--export-config=a.json", "--with-secrets"])),
-            Some(Cli::Export { path: "a.json".into(), with_secrets: true })
+            Some(Cli::Export {
+                path: "a.json".into(),
+                with_secrets: true
+            })
         );
-        assert_eq!(parse_args(&args(&["--import-config", "b.json"])), Some(Cli::Import { path: "b.json".into() }));
-        assert!(matches!(parse_args(&args(&["--import-config"])), Some(Cli::Usage(_))));
-        assert!(matches!(parse_args(&args(&["--export-config", "--with-secrets"])), Some(Cli::Usage(_))));
+        assert_eq!(
+            parse_args(&args(&["--import-config", "b.json"])),
+            Some(Cli::Import {
+                path: "b.json".into()
+            })
+        );
+        assert!(matches!(
+            parse_args(&args(&["--import-config"])),
+            Some(Cli::Usage(_))
+        ));
+        assert!(matches!(
+            parse_args(&args(&["--export-config", "--with-secrets"])),
+            Some(Cli::Usage(_))
+        ));
     }
 }

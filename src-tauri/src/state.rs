@@ -11,12 +11,12 @@ use crate::hotkey::HotkeyMachine;
 use crate::pipeline::Command;
 use crate::settings::Settings;
 use parking_lot::Mutex;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use serde::Serialize;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 use std::time::Instant;
 
 /// Phase de la machine d'états de la dictée.
@@ -111,7 +111,10 @@ impl DownloadHandle {
     }
 
     pub fn progress(&self) -> (u64, u64) {
-        (self.downloaded.load(Ordering::Relaxed), self.total.load(Ordering::Relaxed))
+        (
+            self.downloaded.load(Ordering::Relaxed),
+            self.total.load(Ordering::Relaxed),
+        )
     }
 
     /// Pourcentage entier, plafonné à 99 tant que le téléchargement n'est pas fini.
@@ -192,7 +195,11 @@ impl Downloads {
             .iter()
             .map(|(id, h)| {
                 let (downloaded, total) = h.progress();
-                DownloadStatus { id: id.clone(), downloaded, total }
+                DownloadStatus {
+                    id: id.clone(),
+                    downloaded,
+                    total,
+                }
             })
             .collect();
         v.sort_by(|a, b| a.id.cmp(&b.id));
@@ -219,7 +226,12 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(config_dir: PathBuf, data_dir: PathBuf, settings: Settings, commands: Sender<Command>) -> Self {
+    pub fn new(
+        config_dir: PathBuf,
+        data_dir: PathBuf,
+        settings: Settings,
+        commands: Sender<Command>,
+    ) -> Self {
         Self {
             config_dir,
             data_dir,
@@ -278,13 +290,24 @@ mod tests {
     #[test]
     fn dedoublonnage_des_telechargements() {
         let d = Downloads::default();
-        let Begin::Started(h) = d.begin("small-q5_1", 100) else { panic!("devait démarrer") };
+        let Begin::Started(h) = d.begin("small-q5_1", 100) else {
+            panic!("devait démarrer")
+        };
         h.set_progress(42, 100);
         // Second appel (clic dans l'UI pendant l'auto-installation) : on rejoint, même handle.
-        let Begin::Joined(j) = d.begin("small-q5_1", 100) else { panic!("devait rejoindre") };
+        let Begin::Joined(j) = d.begin("small-q5_1", 100) else {
+            panic!("devait rejoindre")
+        };
         assert_eq!(j.progress(), (42, 100));
         assert!(Arc::ptr_eq(&h.cancel, &j.cancel));
-        assert_eq!(d.snapshot(), vec![DownloadStatus { id: "small-q5_1".into(), downloaded: 42, total: 100 }]);
+        assert_eq!(
+            d.snapshot(),
+            vec![DownloadStatus {
+                id: "small-q5_1".into(),
+                downloaded: 42,
+                total: 100
+            }]
+        );
         // Un autre modèle est indépendant.
         assert!(matches!(d.begin("large-v3-turbo", 10), Begin::Started(_)));
         assert_eq!(d.snapshot().len(), 2);

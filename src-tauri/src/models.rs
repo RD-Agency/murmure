@@ -10,13 +10,13 @@
 //!   d'un `.part` repris est rehaché). Après : taille exacte + empreinte du catalogue.
 //! - Erreur réseau : jusqu'à 3 nouvelles tentatives (5 s, 15 s, 45 s), avec reprise.
 
-use anyhow::{anyhow, bail, Context};
-use sha2::{Digest, Sha256};
+use anyhow::{Context, anyhow, bail};
 use futures_util::StreamExt;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
@@ -131,7 +131,9 @@ fn find(data_dir: &Path, e: &CatalogEntry) -> Option<PathBuf> {
     if usable(&own, e) {
         return Some(own);
     }
-    external_dir().map(|d| d.join(e.file)).filter(|p| usable(p, e))
+    external_dir()
+        .map(|d| d.join(e.file))
+        .filter(|p| usable(p, e))
 }
 
 pub fn list(data_dir: &Path) -> Vec<ModelInfo> {
@@ -161,7 +163,11 @@ pub fn model_path(data_dir: &Path, id: &str) -> Option<PathBuf> {
 pub const RECOMMENDED_ID: &str = "large-v3-turbo-q5_0";
 
 /// Délais d'attente avant chaque nouvelle tentative après une erreur réseau.
-pub const RETRY_DELAYS: [Duration; 3] = [Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(45)];
+pub const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(45),
+];
 
 /// Marge d'espace disque conservée en plus de ce qu'il reste à télécharger.
 const DISK_MARGIN: u64 = 64 * 1_048_576;
@@ -283,9 +289,9 @@ pub async fn download(
         return Ok(p);
     }
     let dir = models_dir(data_dir);
-    tokio::fs::create_dir_all(&dir)
-        .await
-        .map_err(|err| DownloadError::Fatal(format!("Impossible de créer {} : {err}", dir.display())))?;
+    tokio::fs::create_dir_all(&dir).await.map_err(|err| {
+        DownloadError::Fatal(format!("Impossible de créer {} : {err}", dir.display()))
+    })?;
 
     let mut attempt = 0;
     loop {
@@ -294,12 +300,17 @@ pub async fn download(
             Err(_) if cancel.load(Ordering::Relaxed) => return Err(DownloadError::Cancelled.into()),
             Err(err) => err,
         };
-        let delay = if err.is_retryable() { retry_delay(attempt) } else { None };
+        let delay = if err.is_retryable() {
+            retry_delay(attempt)
+        } else {
+            None
+        };
         let Some(delay) = delay else {
             return Err(match err {
-                DownloadError::Network(msg) if attempt > 0 => {
-                    DownloadError::Network(format!("{msg} (abandon après {} tentatives)", attempt + 1))
-                }
+                DownloadError::Network(msg) if attempt > 0 => DownloadError::Network(format!(
+                    "{msg} (abandon après {} tentatives)",
+                    attempt + 1
+                )),
                 other => other,
             }
             .into());
@@ -325,21 +336,34 @@ async fn download_once(
 ) -> Result<PathBuf, DownloadError> {
     let dest = own_path(data_dir, e);
     let part = part_path(data_dir, e);
-    let existing = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0).min(e.size_bytes);
+    let existing = tokio::fs::metadata(&part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0)
+        .min(e.size_bytes);
     check_space(&models_dir(data_dir), e.size_bytes - existing)?;
 
     match fetch(e, &part, cancel, on_progress).await {
         Ok(()) => {
-            tokio::fs::rename(&part, &dest)
-                .await
-                .map_err(|err| DownloadError::Fatal(format!("Impossible de finaliser {} : {err}", dest.display())))?;
-            log::info!("Modèle {} téléchargé et vérifié (SHA256) : {}", e.id, dest.display());
+            tokio::fs::rename(&part, &dest).await.map_err(|err| {
+                DownloadError::Fatal(format!(
+                    "Impossible de finaliser {} : {err}",
+                    dest.display()
+                ))
+            })?;
+            log::info!(
+                "Modèle {} téléchargé et vérifié (SHA256) : {}",
+                e.id,
+                dest.display()
+            );
             Ok(dest)
         }
         Err(err) => {
             // Annulation ou fichier incohérent : on repart de zéro la prochaine fois.
             // Erreur réseau : on garde le .part pour reprendre (Range).
-            if cancel.load(Ordering::Relaxed) || matches!(err, DownloadError::Corrupt(_) | DownloadError::Cancelled) {
+            if cancel.load(Ordering::Relaxed)
+                || matches!(err, DownloadError::Corrupt(_) | DownloadError::Cancelled)
+            {
                 let _ = tokio::fs::remove_file(&part).await;
             }
             Err(err)
@@ -363,7 +387,10 @@ async fn hash_prefix(path: &Path, len: u64, hasher: &mut Sha256) -> std::io::Res
         read += n as u64;
     }
     if read != len {
-        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "fichier partiel tronqué"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "fichier partiel tronqué",
+        ));
     }
     Ok(())
 }
@@ -386,7 +413,10 @@ async fn fetch(
         .build()
         .map_err(|err| DownloadError::Fatal(format!("Client HTTP : {err}")))?;
 
-    let mut existing = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+    let mut existing = tokio::fs::metadata(part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
     if existing >= e.size_bytes {
         // .part complet ou plus gros qu'attendu : on ne peut pas reprendre proprement.
         let _ = tokio::fs::remove_file(part).await;
@@ -403,16 +433,27 @@ async fn fetch(
     if existing > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={existing}-"));
     }
-    let resp = req.send().await.map_err(|err| network("Téléchargement impossible (réseau)", err))?;
+    let resp = req
+        .send()
+        .await
+        .map_err(|err| network("Téléchargement impossible (réseau)", err))?;
     let status = resp.status();
     if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
-        return Err(DownloadError::Corrupt("Reprise impossible, téléchargement relancé depuis le début".into()));
+        return Err(DownloadError::Corrupt(
+            "Reprise impossible, téléchargement relancé depuis le début".into(),
+        ));
     }
     if status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-        return Err(DownloadError::Network(format!("Hugging Face indisponible (HTTP {})", status.as_u16())));
+        return Err(DownloadError::Network(format!(
+            "Hugging Face indisponible (HTTP {})",
+            status.as_u16()
+        )));
     }
     if !status.is_success() {
-        return Err(DownloadError::Fatal(format!("Téléchargement refusé par Hugging Face (HTTP {})", status.as_u16())));
+        return Err(DownloadError::Fatal(format!(
+            "Téléchargement refusé par Hugging Face (HTTP {})",
+            status.as_u16()
+        )));
     }
     let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT;
     if !resumed && existing > 0 {
@@ -420,7 +461,10 @@ async fn fetch(
         existing = 0;
         hasher = Sha256::new();
     }
-    let total = resp.content_length().map(|l| l + existing).unwrap_or(e.size_bytes);
+    let total = resp
+        .content_length()
+        .map(|l| l + existing)
+        .unwrap_or(e.size_bytes);
 
     let mut file = tokio::fs::OpenOptions::new()
         .create(true)
@@ -429,7 +473,9 @@ async fn fetch(
         .truncate(!resumed)
         .open(part)
         .await
-        .map_err(|err| DownloadError::Fatal(format!("Impossible d'écrire {} : {err}", part.display())))?;
+        .map_err(|err| {
+            DownloadError::Fatal(format!("Impossible d'écrire {} : {err}", part.display()))
+        })?;
 
     let mut downloaded = existing;
     on_progress(downloaded, total);
@@ -440,9 +486,9 @@ async fn fetch(
             return Err(DownloadError::Cancelled);
         }
         let chunk = chunk.map_err(|err| network("Téléchargement interrompu (réseau)", err))?;
-        file.write_all(&chunk)
-            .await
-            .map_err(|err| DownloadError::Fatal(format!("Écriture du modèle sur disque : {err}")))?;
+        file.write_all(&chunk).await.map_err(|err| {
+            DownloadError::Fatal(format!("Écriture du modèle sur disque : {err}"))
+        })?;
         hasher.update(&chunk);
         downloaded += chunk.len() as u64;
         if downloaded > e.size_bytes {
@@ -456,7 +502,9 @@ async fn fetch(
             on_progress(downloaded, total);
         }
     }
-    let disk = |err: std::io::Error| DownloadError::Fatal(format!("Écriture du modèle sur disque : {err}"));
+    let disk = |err: std::io::Error| {
+        DownloadError::Fatal(format!("Écriture du modèle sur disque : {err}"))
+    };
     file.flush().await.map_err(disk)?;
     file.sync_all().await.map_err(disk)?;
     drop(file);
@@ -576,7 +624,10 @@ mod tests {
         assert!(!enough_space(100 * mb, 100 * mb + DISK_MARGIN - 1));
         assert!(!enough_space(u64::MAX, u64::MAX - 1));
         let tmp = std::env::temp_dir();
-        assert!(matches!(check_space(&tmp, u64::MAX / 2), Err(DownloadError::NoSpace(_))));
+        assert!(matches!(
+            check_space(&tmp, u64::MAX / 2),
+            Err(DownloadError::NoSpace(_))
+        ));
         assert!(check_space(&tmp, 0).is_ok());
     }
 
@@ -587,9 +638,15 @@ mod tests {
         let good = format!("{:x}", Sha256::digest(data));
         assert!(verify(&e, data.len() as u64, &good).is_ok());
         assert!(verify(&e, data.len() as u64, &good.to_uppercase()).is_ok());
-        assert!(matches!(verify(&e, data.len() as u64 - 1, &good), Err(DownloadError::Corrupt(_))));
+        assert!(matches!(
+            verify(&e, data.len() as u64 - 1, &good),
+            Err(DownloadError::Corrupt(_))
+        ));
         let bad = format!("{:x}", Sha256::digest(b"autre chose"));
-        assert!(matches!(verify(&e, data.len() as u64, &bad), Err(DownloadError::Corrupt(_))));
+        assert!(matches!(
+            verify(&e, data.len() as u64, &bad),
+            Err(DownloadError::Corrupt(_))
+        ));
     }
 
     #[tokio::test]
@@ -623,7 +680,12 @@ mod tests {
     #[tokio::test]
     async fn modele_inconnu_non_reessaye() {
         let tmp = std::env::temp_dir().join(format!("murmure-models-{}", uuid::Uuid::new_v4()));
-        let err = download(&tmp, "inconnu", Arc::new(AtomicBool::new(false)), |_, _| {}).await.unwrap_err();
-        assert!(matches!(err.downcast_ref::<DownloadError>(), Some(DownloadError::Fatal(_))));
+        let err = download(&tmp, "inconnu", Arc::new(AtomicBool::new(false)), |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<DownloadError>(),
+            Some(DownloadError::Fatal(_))
+        ));
     }
 }

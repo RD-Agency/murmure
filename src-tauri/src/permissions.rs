@@ -12,7 +12,10 @@ pub struct Permissions {
 }
 
 pub fn check() -> Permissions {
-    Permissions { microphone: microphone_status(), accessibility: accessibility_status() }
+    Permissions {
+        microphone: microphone_status(),
+        accessibility: accessibility_status(),
+    }
 }
 
 /// Demande l'accès au micro si nécessaire (boîte de dialogue système sur macOS)
@@ -32,8 +35,12 @@ pub fn settings_url(kind: &str) -> Result<&'static str, String> {
     #[cfg(target_os = "macos")]
     {
         match kind {
-            "microphone" => Ok("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"),
-            "accessibility" => Ok("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+            "microphone" => {
+                Ok("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+            }
+            "accessibility" => {
+                Ok("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            }
             other => Err(format!("Type de permission inconnu : {other}")),
         }
     }
@@ -64,7 +71,11 @@ fn microphone_status() -> &'static str {
 
 #[cfg(target_os = "macos")]
 fn accessibility_status() -> &'static str {
-    if macos::accessibility_trusted() { "granted" } else { "denied" }
+    if macos::accessibility_trusted() {
+        "granted"
+    } else {
+        "denied"
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -76,7 +87,11 @@ fn microphone_status() -> &'static str {
 #[cfg(target_os = "linux")]
 fn accessibility_status() -> &'static str {
     // X11 : la simulation clavier est libre. Wayland : dépend des outils (wtype/ydotool).
-    if crate::inject::is_wayland() { "unknown" } else { "granted" }
+    if crate::inject::is_wayland() {
+        "unknown"
+    } else {
+        "granted"
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -103,8 +118,8 @@ fn accessibility_status() -> &'static str {
 #[cfg(target_os = "macos")]
 mod macos {
     use block2::RcBlock;
-    use objc2::runtime::{AnyClass, AnyObject, Bool};
     use objc2::msg_send;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
     use std::sync::Mutex;
 
     #[link(name = "AVFoundation", kind = "framework")]
@@ -139,7 +154,9 @@ mod macos {
     /// Déclenche la demande système ; le récepteur reçoit la réponse de l'utilisateur.
     pub fn request_microphone() -> tokio::sync::oneshot::Receiver<bool> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let Some(cls) = capture_device_class() else { return rx };
+        let Some(cls) = capture_device_class() else {
+            return rx;
+        };
         let tx = Mutex::new(Some(tx));
         let block = RcBlock::new(move |granted: Bool| {
             if let Ok(mut guard) = tx.lock()
@@ -153,7 +170,8 @@ mod macos {
         unsafe {
             let media = AVMediaTypeAudio;
             if !media.is_null() {
-                let _: () = msg_send![cls, requestAccessForMediaType: media, completionHandler: &*block];
+                let _: () =
+                    msg_send![cls, requestAccessForMediaType: media, completionHandler: &*block];
             }
         }
         rx

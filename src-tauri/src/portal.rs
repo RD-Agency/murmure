@@ -22,6 +22,7 @@
 
 use crate::hotkey::{self, KeyEvent};
 use crate::settings::Settings;
+use crate::settings::WaylandPasteKeys;
 use crate::state::AppState;
 use crate::wayland::{self, PortalState, SHORTCUT_ID};
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut, Shortcut};
@@ -32,7 +33,6 @@ use ashpd::zbus;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::time::Duration;
-use crate::settings::WaylandPasteKeys;
 use tauri::{AppHandle, Manager};
 use tokio::sync::{Mutex, OnceCell};
 
@@ -138,7 +138,9 @@ async fn register_app_id(conn: &zbus::Connection) {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
             Ok(Err(e)) => {
-                log::info!("portail : enregistrement de l'app id impossible ({e}) — app id détecté par le bureau");
+                log::info!(
+                    "portail : enregistrement de l'app id impossible ({e}) — app id détecté par le bureau"
+                );
                 return;
             }
             Err(_) => {
@@ -251,43 +253,69 @@ pub async fn bind_shortcut(app: &AppHandle) -> Result<(), String> {
         msg
     };
 
-    let conn = connection(app).await.map_err(|e| fail(PortalState::Unavailable, e))?;
+    let conn = connection(app)
+        .await
+        .map_err(|e| fail(PortalState::Unavailable, e))?;
     let proxy = match GlobalShortcuts::with_connection(conn).await {
         Ok(p) => p,
         Err(e) => {
             return Err(fail(
                 PortalState::Unavailable,
-                format!("Le bureau ne propose pas le portail des raccourcis globaux : {}", describe(&e)),
+                format!(
+                    "Le bureau ne propose pas le portail des raccourcis globaux : {}",
+                    describe(&e)
+                ),
             ));
         }
     };
     let configurable = proxy.version() >= 2;
 
     // Abonnement aux signaux AVANT la déclaration, pour ne rien manquer (filtrés par session ensuite).
-    let activated = proxy.receive_activated().await.map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
-    let deactivated = proxy.receive_deactivated().await.map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
-    let changed = proxy.receive_shortcuts_changed().await.map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
+    let activated = proxy
+        .receive_activated()
+        .await
+        .map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
+    let deactivated = proxy
+        .receive_deactivated()
+        .await
+        .map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
+    let changed = proxy
+        .receive_shortcuts_changed()
+        .await
+        .map_err(|e| fail(PortalState::Unavailable, describe(&e)))?;
 
     let accel = app.state::<AppState>().settings().hotkey;
     let preferred = wayland::accelerator_to_portal(&accel);
-    let shortcut = NewShortcut::new(SHORTCUT_ID, SHORTCUT_DESCRIPTION).preferred_trigger(preferred.as_deref());
+    let shortcut =
+        NewShortcut::new(SHORTCUT_ID, SHORTCUT_DESCRIPTION).preferred_trigger(preferred.as_deref());
     log::info!("portail : déclaration du raccourci (préféré : {preferred:?})");
     let denied = |e: &ashpd::Error| {
-        let state = if is_cancelled(e) { PortalState::Denied } else { PortalState::Unavailable };
+        let state = if is_cancelled(e) {
+            PortalState::Denied
+        } else {
+            PortalState::Unavailable
+        };
         fail(state, format!("Raccourci non accordé : {}", describe(e)))
     };
-    let (mut session, mut trigger, known) = open_bound_session(&proxy, &shortcut).await.map_err(|e| denied(&e))?;
+    let (mut session, mut trigger, known) = open_bound_session(&proxy, &shortcut)
+        .await
+        .map_err(|e| denied(&e))?;
     if !known && is_kde() {
         // KDE (xdg-desktop-portal-kde) lie la session au composant kglobalaccel à sa création : une
         // session ouverte avant la toute première déclaration ne reçoit jamais Activated. On en rouvre
         // une ; le raccourci est désormais connu, donc pas de nouvelle boîte de dialogue.
         log::info!("portail : premier raccourci déclaré, réouverture de la session");
         let _ = session.close().await;
-        let (s, t, _) = open_bound_session(&proxy, &shortcut).await.map_err(|e| denied(&e))?;
+        let (s, t, _) = open_bound_session(&proxy, &shortcut)
+            .await
+            .map_err(|e| denied(&e))?;
         session = s;
         trigger = t.or(trigger);
     }
-    log::info!("portail : raccourci actif ({})", trigger.as_deref().unwrap_or("aucune touche attribuée"));
+    log::info!(
+        "portail : raccourci actif ({})",
+        trigger.as_deref().unwrap_or("aucune touche attribuée")
+    );
     hotkey::reset_machine(app);
 
     let handle = session_path(&session);
@@ -306,7 +334,8 @@ pub async fn bind_shortcut(app: &AppHandle) -> Result<(), String> {
 }
 
 fn is_kde() -> bool {
-    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
 }
 
 /// Ouvre une session et y déclare le raccourci (peut ouvrir la boîte de dialogue du bureau : pas de
@@ -316,14 +345,26 @@ async fn open_bound_session(
     shortcut: &NewShortcut,
 ) -> Result<(Session<GlobalShortcuts>, Option<String>, bool), ashpd::Error> {
     let session = proxy.create_session(Default::default()).await?;
-    let known = match async { proxy.list_shortcuts(&session, Default::default()).await?.response() }.await {
+    let known = match async {
+        proxy
+            .list_shortcuts(&session, Default::default())
+            .await?
+            .response()
+    }
+    .await
+    {
         Ok(list) => list.shortcuts().iter().any(|s| s.id() == SHORTCUT_ID),
         // Inconnu : on ne rouvrira pas de session.
         Err(_) => true,
     };
     let bound = async {
         proxy
-            .bind_shortcuts(&session, std::slice::from_ref(shortcut), None, Default::default())
+            .bind_shortcuts(
+                &session,
+                std::slice::from_ref(shortcut),
+                None,
+                Default::default(),
+            )
             .await?
             .response()
     }
@@ -340,9 +381,18 @@ async fn open_bound_session(
 fn spawn_listeners(
     app: &AppHandle,
     handle: String,
-    activated: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Activated> + Send + Unpin + 'static,
-    deactivated: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Deactivated> + Send + Unpin + 'static,
-    changed: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::ShortcutsChanged> + Send + Unpin + 'static,
+    activated: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Activated>
+    + Send
+    + Unpin
+    + 'static,
+    deactivated: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::Deactivated>
+    + Send
+    + Unpin
+    + 'static,
+    changed: impl futures_util::Stream<Item = ashpd::desktop::global_shortcuts::ShortcutsChanged>
+    + Send
+    + Unpin
+    + 'static,
 ) {
     let (a, h) = (app.clone(), handle.clone());
     tauri::async_runtime::spawn(async move {
@@ -369,7 +419,10 @@ fn spawn_listeners(
         while let Some(ev) = s.next().await {
             if ev.session_handle().as_str() == handle {
                 let trigger = trigger_of(ev.shortcuts());
-                log::info!("portail : raccourci modifié ({})", trigger.as_deref().unwrap_or("aucune touche"));
+                log::info!(
+                    "portail : raccourci modifié ({})",
+                    trigger.as_deref().unwrap_or("aucune touche")
+                );
                 wayland::update(&a, |st| st.shortcut_trigger = trigger);
             }
         }
@@ -382,7 +435,10 @@ pub async fn refresh_trigger(app: &AppHandle) {
     let guard = p.shortcuts.lock().await;
     let Some(s) = guard.as_ref() else { return };
     let res = tokio::time::timeout(CALL_TIMEOUT, async {
-        s.proxy.list_shortcuts(&s.session, Default::default()).await?.response()
+        s.proxy
+            .list_shortcuts(&s.session, Default::default())
+            .await?
+            .response()
     })
     .await;
     match res {
@@ -434,14 +490,29 @@ pub async fn start_keyboard(app: &AppHandle) -> Result<(), String> {
         msg
     };
 
-    let conn = connection(app).await.map_err(|e| fail(PortalState::Unavailable, e))?;
-    let proxy = RemoteDesktop::with_connection(conn.clone()).await.map_err(|e| {
-        fail(PortalState::Unavailable, format!("Le bureau ne propose pas le portail de contrôle à distance : {}", describe(&e)))
-    })?;
+    let conn = connection(app)
+        .await
+        .map_err(|e| fail(PortalState::Unavailable, e))?;
+    let proxy = RemoteDesktop::with_connection(conn.clone())
+        .await
+        .map_err(|e| {
+            fail(
+                PortalState::Unavailable,
+                format!(
+                    "Le bureau ne propose pas le portail de contrôle à distance : {}",
+                    describe(&e)
+                ),
+            )
+        })?;
     let session = proxy
         .create_session(Default::default())
         .await
-        .map_err(|e| fail(PortalState::Unavailable, format!("Session clavier impossible : {}", describe(&e))))?;
+        .map_err(|e| {
+            fail(
+                PortalState::Unavailable,
+                format!("Session clavier impossible : {}", describe(&e)),
+            )
+        })?;
 
     let token = app.state::<AppState>().settings().wayland_restore_token;
     let options = SelectDevicesOptions::default()
@@ -451,29 +522,46 @@ pub async fn start_keyboard(app: &AppHandle) -> Result<(), String> {
     let started = async {
         proxy.select_devices(&session, options).await?.response()?;
         // Boîte de dialogue du bureau (sauf restauration) : pas de délai.
-        proxy.start(&session, None, Default::default()).await?.response()
+        proxy
+            .start(&session, None, Default::default())
+            .await?
+            .response()
     }
     .await;
     let selected = match started {
         Ok(s) => s,
         Err(e) => {
             let _ = session.close().await;
-            let state = if is_cancelled(&e) { PortalState::Denied } else { PortalState::Unavailable };
+            let state = if is_cancelled(&e) {
+                PortalState::Denied
+            } else {
+                PortalState::Unavailable
+            };
             if is_cancelled(&e) {
                 // Jeton refusé ou révoqué : on n'essaiera plus de restaurer au démarrage.
                 save_token(app, None).await;
             }
-            return Err(fail(state, format!("Contrôle du clavier non accordé : {}", describe(&e))));
+            return Err(fail(
+                state,
+                format!("Contrôle du clavier non accordé : {}", describe(&e)),
+            ));
         }
     };
     if !selected.devices().contains(DeviceType::Keyboard) {
         let _ = session.close().await;
-        return Err(fail(PortalState::Denied, "Le bureau n'a pas accordé le clavier.".into()));
+        return Err(fail(
+            PortalState::Denied,
+            "Le bureau n'a pas accordé le clavier.".into(),
+        ));
     }
     let new_token = selected.restore_token().map(str::to_string);
     log::info!(
         "portail : contrôle clavier actif (jeton de restauration {})",
-        if new_token.is_some() { "reçu" } else { "absent : l'autorisation sera redemandée au prochain lancement" }
+        if new_token.is_some() {
+            "reçu"
+        } else {
+            "absent : l'autorisation sera redemandée au prochain lancement"
+        }
     );
     // Le jeton est à usage unique : on enregistre toujours le nouveau.
     save_token(app, new_token).await;
@@ -540,7 +628,8 @@ async fn save_token(app: &AppHandle, token: Option<String>) {
         s.clone()
     };
     let dir = state.config_dir.clone();
-    let res = tauri::async_runtime::spawn_blocking(move || crate::settings::save(&dir, &to_save)).await;
+    let res =
+        tauri::async_runtime::spawn_blocking(move || crate::settings::save(&dir, &to_save)).await;
     if !matches!(res, Ok(Ok(()))) {
         log::warn!("enregistrement du jeton de restauration impossible");
     }
@@ -574,7 +663,9 @@ fn paste_combo(keys: WaylandPasteKeys) -> (PortalKey, PortalKey) {
     match keys {
         WaylandPasteKeys::CtrlVKeycode => (PortalKey::Code(KEY_LEFTCTRL), PortalKey::Code(KEY_V)),
         WaylandPasteKeys::ShiftInsert => (PortalKey::Sym(XK_SHIFT_L), PortalKey::Sym(XK_INSERT)),
-        WaylandPasteKeys::CtrlV | WaylandPasteKeys::TypeText => (PortalKey::Sym(XK_CONTROL_L), PortalKey::Sym(XK_V)),
+        WaylandPasteKeys::CtrlV | WaylandPasteKeys::TypeText => {
+            (PortalKey::Sym(XK_CONTROL_L), PortalKey::Sym(XK_V))
+        }
     }
 }
 
@@ -590,8 +681,16 @@ pub fn keysym_for(c: char) -> i32 {
 
 async fn send_key(k: &KeyboardSession, ev: PortalKey, state: KeyState) -> Result<(), String> {
     let res = match ev {
-        PortalKey::Sym(sym) => k.proxy.notify_keyboard_keysym(&k.session, sym, state, Default::default()).await,
-        PortalKey::Code(code) => k.proxy.notify_keyboard_keycode(&k.session, code, state, Default::default()).await,
+        PortalKey::Sym(sym) => {
+            k.proxy
+                .notify_keyboard_keysym(&k.session, sym, state, Default::default())
+                .await
+        }
+        PortalKey::Code(code) => {
+            k.proxy
+                .notify_keyboard_keycode(&k.session, code, state, Default::default())
+                .await
+        }
     };
     match &res {
         Ok(()) => log::debug!("portail : {ev:x?} {state:?} → ok"),
@@ -631,7 +730,15 @@ async fn paste(app: &AppHandle, keys: WaylandPasteKeys) -> Result<(), String> {
     tokio::time::sleep(KEY_GAP).await;
     // Toujours relâcher le modificateur, même si la touche a échoué.
     let release = send_key(k, modifier, KeyState::Released).await;
-    log::info!("collage via le portail ({keys:?}) : {} en {} ms", if click.is_ok() && release.is_ok() { "envoyé" } else { "échec" }, started.elapsed().as_millis());
+    log::info!(
+        "collage via le portail ({keys:?}) : {} en {} ms",
+        if click.is_ok() && release.is_ok() {
+            "envoyé"
+        } else {
+            "échec"
+        },
+        started.elapsed().as_millis()
+    );
     click?;
     release
 }
@@ -663,7 +770,11 @@ async fn type_text(app: &AppHandle, text: &str) -> Result<(), String> {
         send_key(k, ev, KeyState::Released).await?;
         tokio::time::sleep(TYPE_GAP).await;
     }
-    log::info!("saisie directe via le portail : {} caractères en {} ms", text.chars().count(), started.elapsed().as_millis());
+    log::info!(
+        "saisie directe via le portail : {} caractères en {} ms",
+        text.chars().count(),
+        started.elapsed().as_millis()
+    );
     Ok(())
 }
 
@@ -684,9 +795,20 @@ async fn enter(app: &AppHandle) -> Result<(), String> {
         return Err("Contrôle du clavier non autorisé".into());
     };
     let err = |e: ashpd::Error| format!("Entrée via le portail impossible : {}", describe(&e));
-    k.proxy.notify_keyboard_keysym(&k.session, XK_RETURN, KeyState::Pressed, Default::default()).await.map_err(err)?;
+    k.proxy
+        .notify_keyboard_keysym(&k.session, XK_RETURN, KeyState::Pressed, Default::default())
+        .await
+        .map_err(err)?;
     tokio::time::sleep(KEY_GAP).await;
-    k.proxy.notify_keyboard_keysym(&k.session, XK_RETURN, KeyState::Released, Default::default()).await.map_err(err)
+    k.proxy
+        .notify_keyboard_keysym(
+            &k.session,
+            XK_RETURN,
+            KeyState::Released,
+            Default::default(),
+        )
+        .await
+        .map_err(err)
 }
 
 // ───────────────────────────────── Notification ──────────────────────────────
@@ -698,9 +820,16 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
     tauri::async_runtime::spawn(async move {
         let res = async {
             let conn = connection(&app).await.map_err(|e| e.to_string())?;
-            let proxy = NotificationProxy::with_connection(conn).await.map_err(|e| e.to_string())?;
-            let n = Notification::new(&title).body(body.as_str()).priority(Priority::Normal);
-            proxy.add_notification("murmure-copied", n).await.map_err(|e| e.to_string())
+            let proxy = NotificationProxy::with_connection(conn)
+                .await
+                .map_err(|e| e.to_string())?;
+            let n = Notification::new(&title)
+                .body(body.as_str())
+                .priority(Priority::Normal);
+            proxy
+                .add_notification("murmure-copied", n)
+                .await
+                .map_err(|e| e.to_string())
         }
         .await;
         if let Err(e) = res {
@@ -725,8 +854,17 @@ mod tests {
 
     #[test]
     fn combinaisons_de_collage() {
-        assert!(matches!(paste_combo(WaylandPasteKeys::CtrlV), (PortalKey::Sym(XK_CONTROL_L), PortalKey::Sym(XK_V))));
-        assert!(matches!(paste_combo(WaylandPasteKeys::CtrlVKeycode), (PortalKey::Code(29), PortalKey::Code(47))));
-        assert!(matches!(paste_combo(WaylandPasteKeys::ShiftInsert), (PortalKey::Sym(XK_SHIFT_L), PortalKey::Sym(XK_INSERT))));
+        assert!(matches!(
+            paste_combo(WaylandPasteKeys::CtrlV),
+            (PortalKey::Sym(XK_CONTROL_L), PortalKey::Sym(XK_V))
+        ));
+        assert!(matches!(
+            paste_combo(WaylandPasteKeys::CtrlVKeycode),
+            (PortalKey::Code(29), PortalKey::Code(47))
+        ));
+        assert!(matches!(
+            paste_combo(WaylandPasteKeys::ShiftInsert),
+            (PortalKey::Sym(XK_SHIFT_L), PortalKey::Sym(XK_INSERT))
+        ));
     }
 }

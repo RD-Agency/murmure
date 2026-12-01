@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Moteur local : whisper.cpp via `whisper-rs`, contexte chargé une seule fois.
 
-use super::{clean_transcript, TranscribeOptions, Transcript};
+use super::{TranscribeOptions, Transcript, clean_transcript};
 use crate::correction::WordConfidence;
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
@@ -22,7 +22,10 @@ static LOG_HOOK: Once = Once::new();
 /// Sur CPU seul le décodeur pèse bien plus lourd : greedy.
 fn default_strategy(gpu: bool) -> SamplingStrategy {
     if gpu {
-        SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 }
+        SamplingStrategy::BeamSearch {
+            beam_size: 5,
+            patience: -1.0,
+        }
     } else {
         SamplingStrategy::Greedy { best_of: 1 }
     }
@@ -50,15 +53,43 @@ fn missing_cpu_features() -> Vec<&'static str> {
         // SAFETY : fonctions C sans argument ni état, qui renvoient un drapeau de compilation.
         let compiled = unsafe {
             [
-                ("AVX", sys::ggml_cpu_has_avx(), std::arch::is_x86_feature_detected!("avx")),
-                ("AVX2", sys::ggml_cpu_has_avx2(), std::arch::is_x86_feature_detected!("avx2")),
-                ("FMA", sys::ggml_cpu_has_fma(), std::arch::is_x86_feature_detected!("fma")),
-                ("F16C", sys::ggml_cpu_has_f16c(), std::arch::is_x86_feature_detected!("f16c")),
-                ("BMI2", sys::ggml_cpu_has_bmi2(), std::arch::is_x86_feature_detected!("bmi2")),
-                ("AVX512", sys::ggml_cpu_has_avx512(), std::arch::is_x86_feature_detected!("avx512f")),
+                (
+                    "AVX",
+                    sys::ggml_cpu_has_avx(),
+                    std::arch::is_x86_feature_detected!("avx"),
+                ),
+                (
+                    "AVX2",
+                    sys::ggml_cpu_has_avx2(),
+                    std::arch::is_x86_feature_detected!("avx2"),
+                ),
+                (
+                    "FMA",
+                    sys::ggml_cpu_has_fma(),
+                    std::arch::is_x86_feature_detected!("fma"),
+                ),
+                (
+                    "F16C",
+                    sys::ggml_cpu_has_f16c(),
+                    std::arch::is_x86_feature_detected!("f16c"),
+                ),
+                (
+                    "BMI2",
+                    sys::ggml_cpu_has_bmi2(),
+                    std::arch::is_x86_feature_detected!("bmi2"),
+                ),
+                (
+                    "AVX512",
+                    sys::ggml_cpu_has_avx512(),
+                    std::arch::is_x86_feature_detected!("avx512f"),
+                ),
             ]
         };
-        compiled.into_iter().filter(|&(_, built, present)| built != 0 && !present).map(|(name, ..)| name).collect()
+        compiled
+            .into_iter()
+            .filter(|&(_, built, present)| built != 0 && !present)
+            .map(|(name, ..)| name)
+            .collect()
     }
     #[cfg(not(target_arch = "x86_64"))]
     Vec::new()
@@ -99,11 +130,21 @@ pub fn acceleration() -> Option<(String, String)> {
     unsafe {
         (0..sys::ggml_backend_dev_count()).find_map(|i| {
             let dev = sys::ggml_backend_dev_get(i);
-            if dev.is_null() || sys::ggml_backend_dev_type(dev) != sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU {
+            if dev.is_null()
+                || sys::ggml_backend_dev_type(dev)
+                    != sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU
+            {
                 return None;
             }
-            let backend = text(sys::ggml_backend_reg_name(sys::ggml_backend_dev_backend_reg(dev)));
-            Some((backend, text(sys::ggml_backend_dev_description(dev)).trim().to_string()))
+            let backend = text(sys::ggml_backend_reg_name(
+                sys::ggml_backend_dev_backend_reg(dev),
+            ));
+            Some((
+                backend,
+                text(sys::ggml_backend_dev_description(dev))
+                    .trim()
+                    .to_string(),
+            ))
         })
     }
 }
@@ -163,7 +204,10 @@ impl LocalEngine {
         LOG_HOOK.call_once(|| {
             whisper_rs::install_logging_hooks();
             // Instructions compilées dans ggml (« AVX2 = 1 | FMA = 1 … ») : diagnostic des lenteurs CPU.
-            log::info!("whisper.cpp : {}", whisper_rs::print_system_info().trim_end_matches([' ', '|']));
+            log::info!(
+                "whisper.cpp : {}",
+                whisper_rs::print_system_info().trim_end_matches([' ', '|'])
+            );
         });
 
         let path_str = model_path
@@ -175,11 +219,19 @@ impl LocalEngine {
         let accel = acceleration();
         let mut params = WhisperContextParameters::default();
         params.use_gpu(true);
-        params.flash_attn(flash_attn_ok(accel.as_ref().map(|(backend, _)| backend.as_str())));
-        let ctx = WhisperContext::new_with_params(path_str, params)
-            .map_err(|e| anyhow!("Chargement du modèle impossible ({}) : {e}", model_path.display()))?;
+        params.flash_attn(flash_attn_ok(
+            accel.as_ref().map(|(backend, _)| backend.as_str()),
+        ));
+        let ctx = WhisperContext::new_with_params(path_str, params).map_err(|e| {
+            anyhow!(
+                "Chargement du modèle impossible ({}) : {e}",
+                model_path.display()
+            )
+        })?;
 
-        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
         // MURMURE_THREADS : forçage manuel (diagnostic).
         let threads = std::env::var("MURMURE_THREADS")
             .ok()
@@ -193,12 +245,20 @@ impl LocalEngine {
             }
             None => log::info!("Accélération : aucune, transcription sur le processeur"),
         }
-        let engine = LocalEngine { ctx, path: model_path.to_path_buf(), threads, gpu: accel.is_some() };
+        let engine = LocalEngine {
+            ctx,
+            path: model_path.to_path_buf(),
+            threads,
+            gpu: accel.is_some(),
+        };
 
         // Chauffe : le tout premier passage compile les shaders GPU (jusqu'à ~13 s sur
         // Metal après une mise à jour du binaire). On le paie ici plutôt qu'à la 1re dictée.
         let started = std::time::Instant::now();
-        let warmup = TranscribeOptions { language: Some("fr".into()), initial_prompt: None };
+        let warmup = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: None,
+        };
         if let Err(e) = engine.transcribe(&[0.0; PAD_TO_SAMPLES], &warmup) {
             log::warn!("Chauffe du modèle en échec : {e:#}");
         }
@@ -220,7 +280,11 @@ impl LocalEngine {
     }
 
     /// Comme [`Self::transcribe`], avec la confiance de chaque mot (corrections automatiques).
-    pub fn transcribe_detailed(&self, samples: &[f32], opts: &TranscribeOptions) -> anyhow::Result<Transcript> {
+    pub fn transcribe_detailed(
+        &self,
+        samples: &[f32],
+        opts: &TranscribeOptions,
+    ) -> anyhow::Result<Transcript> {
         self.transcribe_with(samples, opts, default_strategy(self.gpu), None)
     }
 
@@ -287,7 +351,10 @@ impl LocalEngine {
             params.set_abort_callback_safe(abort);
         }
 
-        let mut state = self.ctx.create_state().context("Création de l'état whisper")?;
+        let mut state = self
+            .ctx
+            .create_state()
+            .context("Création de l'état whisper")?;
         let done = state.full(params, audio);
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             anyhow::bail!("Transcription annulée");
@@ -310,30 +377,44 @@ impl LocalEngine {
             }
             collect_words(&segment, eot, &mut words);
         }
-        Ok(Transcript { text: clean_transcript(&text), words })
+        Ok(Transcript {
+            text: clean_transcript(&text),
+            words,
+        })
     }
 }
 
 /// Regroupe les tokens d'un segment en mots (un token qui commence par une espace ouvre un mot) ;
 /// la confiance d'un mot est la plus faible probabilité de ses tokens. Les tokens spéciaux
 /// (début, fin, langue, horodatages : identifiants ≥ EOT) sont ignorés.
-fn collect_words(segment: &whisper_rs::WhisperSegment<'_>, eot: i32, words: &mut Vec<WordConfidence>) {
+fn collect_words(
+    segment: &whisper_rs::WhisperSegment<'_>,
+    eot: i32,
+    words: &mut Vec<WordConfidence>,
+) {
     let mut bytes: Vec<u8> = Vec::new();
     let mut prob = f32::INFINITY;
     let mut flush = |bytes: &mut Vec<u8>, prob: &mut f32| {
         let word = String::from_utf8_lossy(bytes).trim().to_string();
         if !word.is_empty() {
-            words.push(WordConfidence { word, probability: prob.min(1.0) });
+            words.push(WordConfidence {
+                word,
+                probability: prob.min(1.0),
+            });
         }
         bytes.clear();
         *prob = f32::INFINITY;
     };
     for i in 0..segment.n_tokens() {
-        let Some(token) = segment.get_token(i) else { continue };
+        let Some(token) = segment.get_token(i) else {
+            continue;
+        };
         if token.token_id() >= eot {
             continue;
         }
-        let Ok(piece) = token.to_bytes() else { continue };
+        let Ok(piece) = token.to_bytes() else {
+            continue;
+        };
         if piece.first() == Some(&b' ') {
             flush(&mut bytes, &mut prob);
         }
@@ -352,15 +433,25 @@ mod tests {
     fn read_wav(path: &Path) -> Vec<f32> {
         let r = hound::WavReader::open(path).unwrap();
         let spec = r.spec();
-        assert_eq!((spec.channels, spec.sample_rate), (1, 16_000), "WAV mono 16 kHz attendu");
-        r.into_samples::<i16>().map(|s| f32::from(s.unwrap()) / 32768.0).collect()
+        assert_eq!(
+            (spec.channels, spec.sample_rate),
+            (1, 16_000),
+            "WAV mono 16 kHz attendu"
+        );
+        r.into_samples::<i16>()
+            .map(|s| f32::from(s.unwrap()) / 32768.0)
+            .collect()
     }
 
     /// Modèle des tests d'intégration : `MURMURE_TEST_MODEL`, sinon large-v3-turbo de `~/.whisper/models`.
     fn test_model() -> PathBuf {
         std::env::var_os("MURMURE_TEST_MODEL")
             .map(PathBuf::from)
-            .unwrap_or_else(|| dirs::home_dir().unwrap().join(".whisper/models/ggml-large-v3-turbo.bin"))
+            .unwrap_or_else(|| {
+                dirs::home_dir()
+                    .unwrap()
+                    .join(".whisper/models/ggml-large-v3-turbo.bin")
+            })
     }
 
     /// Le processeur qui exécute les tests a les instructions compilées dans ggml (sinon la garde
@@ -382,15 +473,30 @@ mod tests {
         use whisper_rs::whisper_rs_sys as sys;
         // SAFETY : drapeaux de compilation, sans état.
         let flags = unsafe {
-            [sys::ggml_cpu_has_avx(), sys::ggml_cpu_has_avx2(), sys::ggml_cpu_has_fma(), sys::ggml_cpu_has_f16c()]
+            [
+                sys::ggml_cpu_has_avx(),
+                sys::ggml_cpu_has_avx2(),
+                sys::ggml_cpu_has_fma(),
+                sys::ggml_cpu_has_f16c(),
+            ]
         };
-        assert_eq!(flags, [1, 1, 1, 1], "ggml sans AVX/AVX2/FMA/F16C : cmake/ggml-x86-64-v3.cmake non appliqué");
-        assert_eq!(unsafe { sys::ggml_cpu_has_avx512() }, 0, "AVX-512 compilé : binaire non portable");
+        assert_eq!(
+            flags,
+            [1, 1, 1, 1],
+            "ggml sans AVX/AVX2/FMA/F16C : cmake/ggml-x86-64-v3.cmake non appliqué"
+        );
+        assert_eq!(
+            unsafe { sys::ggml_cpu_has_avx512() },
+            0,
+            "AVX-512 compilé : binaire non portable"
+        );
     }
 
     #[test]
     fn threads_par_defaut() {
-        let got: Vec<i32> = [1, 2, 4, 8, 12, 16, 24, 32, 64].map(default_threads).to_vec();
+        let got: Vec<i32> = [1, 2, 4, 8, 12, 16, 24, 32, 64]
+            .map(default_threads)
+            .to_vec();
         assert_eq!(got, [1, 2, 4, 8, 8, 8, 12, 16, 16]);
     }
 
@@ -424,23 +530,35 @@ mod tests {
     #[ignore = "nécessite ~/.whisper/models/ggml-large-v3-turbo.bin et un WAV de test"]
     fn integration_transcription_locale() {
         let model = test_model();
-        let wav = std::env::var("MURMURE_TEST_WAV").unwrap_or_else(|_| "/tmp/murmure-test.wav".into());
+        let wav =
+            std::env::var("MURMURE_TEST_WAV").unwrap_or_else(|_| "/tmp/murmure-test.wav".into());
         let samples = read_wav(Path::new(&wav));
 
         let t = Instant::now();
         let engine = LocalEngine::load(&model).unwrap();
         println!("chargement : {} ms", t.elapsed().as_millis());
 
-        let opts = TranscribeOptions { language: Some("fr".into()), initial_prompt: None };
+        let opts = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: None,
+        };
         // Premier passage : chauffe (allocation des buffers GPU).
         let t = Instant::now();
         let warm = engine.transcribe(&samples, &opts).unwrap();
-        println!("défaut (1er appel) : {} ms → {warm}", t.elapsed().as_millis());
+        println!(
+            "défaut (1er appel) : {} ms → {warm}",
+            t.elapsed().as_millis()
+        );
 
         for _ in 0..3 {
             let t = Instant::now();
             let text = engine
-                .transcribe_with(&samples, &opts, SamplingStrategy::Greedy { best_of: 1 }, None)
+                .transcribe_with(
+                    &samples,
+                    &opts,
+                    SamplingStrategy::Greedy { best_of: 1 },
+                    None,
+                )
                 .unwrap()
                 .text;
             println!("greedy : {} ms → {text}", t.elapsed().as_millis());
@@ -448,29 +566,54 @@ mod tests {
         for _ in 0..2 {
             let t = Instant::now();
             let text = engine
-                .transcribe_with(&samples, &opts, SamplingStrategy::BeamSearch { beam_size: 5, patience: -1.0 }, None)
+                .transcribe_with(
+                    &samples,
+                    &opts,
+                    SamplingStrategy::BeamSearch {
+                        beam_size: 5,
+                        patience: -1.0,
+                    },
+                    None,
+                )
                 .unwrap()
                 .text;
             println!("beam 5 : {} ms → {text}", t.elapsed().as_millis());
         }
         let t = Instant::now();
-        let auto = engine.transcribe(&samples, &TranscribeOptions::default()).unwrap();
-        println!("défaut langue auto : {} ms → {auto}", t.elapsed().as_millis());
+        let auto = engine
+            .transcribe(&samples, &TranscribeOptions::default())
+            .unwrap();
+        println!(
+            "défaut langue auto : {} ms → {auto}",
+            t.elapsed().as_millis()
+        );
 
         // Clip très court (padding) et silence : ne doivent ni planter ni halluciner.
-        let short = engine.transcribe(&samples[..8_000.min(samples.len())], &opts).unwrap();
+        let short = engine
+            .transcribe(&samples[..8_000.min(samples.len())], &opts)
+            .unwrap();
         println!("clip 0,5 s : « {short} »");
         let silence = engine.transcribe(&vec![0.0; 32_000], &opts).unwrap();
         println!("silence 2 s : « {silence} »");
         assert!(silence.is_empty(), "hallucination sur silence : {silence}");
 
-        assert!(warm.to_lowercase().contains("bonjour"), "transcription inattendue : {warm}");
+        assert!(
+            warm.to_lowercase().contains("bonjour"),
+            "transcription inattendue : {warm}"
+        );
     }
 
     /// Pic de mémoire résidente du processus (Linux), en Mio.
     fn peak_rss_mib() -> Option<f64> {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        let kb: f64 = status.lines().find_map(|l| l.strip_prefix("VmHWM:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
+        let kb: f64 = status
+            .lines()
+            .find_map(|l| l.strip_prefix("VmHWM:"))?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()?;
         Some(kb / 1024.0)
     }
 
@@ -486,14 +629,18 @@ mod tests {
     #[test]
     #[ignore = "nécessite un modèle et le corpus du banc d'essai"]
     fn corpus_bench() {
-        use serde_json::{json, Value};
+        use serde_json::{Value, json};
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         let data = PathBuf::from(env("MURMURE_BENCH_DATA", "data"));
         let corpora = env("MURMURE_BENCH_CORPORA", "long,ponct");
         let out = env("MURMURE_BENCH_OUT", "bench.json");
         let label = env("MURMURE_BENCH_LABEL", "murmure");
-        let prompt = (env("MURMURE_BENCH_PROMPT", "1") != "0").then(|| crate::punctuation::PROMPT_FR.to_string());
-        let opts = TranscribeOptions { language: Some("fr".into()), initial_prompt: prompt.clone() };
+        let prompt = (env("MURMURE_BENCH_PROMPT", "1") != "0")
+            .then(|| crate::punctuation::PROMPT_FR.to_string());
+        let opts = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: prompt.clone(),
+        };
         let chunked = env("MURMURE_BENCH_MODE", "full") == "chunked";
         let _ = env_logger::builder().is_test(true).try_init();
 
@@ -501,11 +648,23 @@ mod tests {
         for corpus in corpora.split(',').filter(|c| !c.is_empty()) {
             let dir = data.join(corpus);
             match std::fs::read_to_string(dir.join("manifest.jsonl")) {
-                Ok(man) => items.extend(man.lines().map(|l| (corpus.to_string(), serde_json::from_str(l).unwrap()))),
+                Ok(man) => items.extend(
+                    man.lines()
+                        .map(|l| (corpus.to_string(), serde_json::from_str(l).unwrap())),
+                ),
                 Err(_) => {
-                    let mut wavs: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+                    let mut wavs: Vec<_> = std::fs::read_dir(&dir)
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .filter(|p| p.extension().is_some_and(|e| e == "wav"))
+                        .collect();
                     wavs.sort();
-                    items.extend(wavs.iter().map(|p| (corpus.to_string(), json!({"wav": p.file_name().unwrap().to_string_lossy(), "ref": null}))));
+                    items.extend(wavs.iter().map(|p| {
+                        (
+                            corpus.to_string(),
+                            json!({"wav": p.file_name().unwrap().to_string_lossy(), "ref": null}),
+                        )
+                    }));
                 }
             }
         }
@@ -513,7 +672,11 @@ mod tests {
         let t = Instant::now();
         let engine = Arc::new(LocalEngine::load(&model).unwrap());
         let load_s = t.elapsed().as_secs_f64();
-        let first = read_wav(&data.join(&items[0].0).join(items[0].1["wav"].as_str().unwrap()));
+        let first = read_wav(
+            &data
+                .join(&items[0].0)
+                .join(items[0].1["wav"].as_str().unwrap()),
+        );
         let t = Instant::now();
         engine.transcribe(&first, &opts).unwrap();
         let first_s = t.elapsed().as_secs_f64();
@@ -543,7 +706,10 @@ mod tests {
                     cfg,
                     opts.clone(),
                     Arc::default(),
-                    Box::new(move |s, o, c| eng.transcribe_cancellable(s, o, c.clone()).map_err(|e| e.to_string())),
+                    Box::new(move |s, o, c| {
+                        eng.transcribe_cancellable(s, o, c.clone())
+                            .map_err(|e| e.to_string())
+                    }),
                     None,
                 )
                 .unwrap();
@@ -560,8 +726,14 @@ mod tests {
                 (hyp, t.elapsed().as_secs_f64(), 1)
             };
             // Aucun jeton spécial (timestamps compris) ne doit atteindre le texte.
-            assert!(!hyp.contains("<|") && !hyp.contains("|>"), "jeton spécial dans le texte : {hyp}");
-            println!("{corpus}/{} {latency:.2}s ({segments} segments) | {hyp}", it["wav"].as_str().unwrap());
+            assert!(
+                !hyp.contains("<|") && !hyp.contains("|>"),
+                "jeton spécial dans le texte : {hyp}"
+            );
+            println!(
+                "{corpus}/{} {latency:.2}s ({segments} segments) | {hyp}",
+                it["wav"].as_str().unwrap()
+            );
             rows.push(json!({"corpus": corpus, "wav": it["wav"], "dur": dur, "ref": it.get("ref"),
                 "expected": it.get("expected"), "hyp": hyp, "latency": latency, "segments": segments, "load": 0.0}));
         }
@@ -569,7 +741,11 @@ mod tests {
             "threads": engine.threads, "gpu": engine.gpu, "prompt": prompt.is_some(), "load_s": load_s, "first_s": first_s,
             "peak_rss_mib": peak_rss_mib(), "vram_delta_mib": null,
             "size_mib": std::fs::metadata(&model).map(|m| m.len() as f64 / 1_048_576.0).unwrap_or(0.0)});
-        std::fs::write(&out, serde_json::to_string_pretty(&json!({"meta": meta, "rows": rows})).unwrap()).unwrap();
+        std::fs::write(
+            &out,
+            serde_json::to_string_pretty(&json!({"meta": meta, "rows": rows})).unwrap(),
+        )
+        .unwrap();
         println!("-> {out}");
     }
 
@@ -592,14 +768,27 @@ mod tests {
         let engine = LocalEngine::load(&model).unwrap();
         println!("chargement + chauffe : {} ms", t.elapsed().as_millis());
         let prompt = std::env::var("MURMURE_PUNCT_PROMPT").ok();
-        let opts = TranscribeOptions { language: Some("fr".into()), initial_prompt: prompt };
+        let opts = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: prompt,
+        };
         for wav in wavs {
             let t = Instant::now();
             let raw = engine.transcribe(&read_wav(&wav), &opts).unwrap();
-            println!("{} : {} ms", wav.file_name().unwrap().to_string_lossy(), t.elapsed().as_millis());
-            println!("{} brut  : {raw}", wav.file_name().unwrap().to_string_lossy());
+            println!(
+                "{} : {} ms",
+                wav.file_name().unwrap().to_string_lossy(),
+                t.elapsed().as_millis()
+            );
+            println!(
+                "{} brut  : {raw}",
+                wav.file_name().unwrap().to_string_lossy()
+            );
             let name = wav.file_name().unwrap().to_string_lossy().into_owned();
-            println!("{name} final : {}", crate::punctuation::apply_fr(&raw).replace('\n', "⏎"));
+            println!(
+                "{name} final : {}",
+                crate::punctuation::apply_fr(&raw).replace('\n', "⏎")
+            );
         }
     }
 }

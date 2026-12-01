@@ -1,3 +1,10 @@
+## Nouveautés de la 0.1.11
+
+- **Linux Wayland, collage dans KMail et KWrite réparé** : la pastille prenait le focus de l'application
+  sous KDE. Elle n'est plus affichée sous Wayland (l'état reste dans l'icône de la barre système), et un
+  « Délai avant collage » est réglable dans Réglages › Insertion du texte.
+- **Réglages en deux pages** : « Langue » (langue, ponctuation, vocabulaire, corrections) et « Réglages ».
+
 ## Nouveautés de la 0.1.10
 
 - **Linux Wayland, collage dans KMail et KWrite** : choisissez l'outil de collage dans Réglages ›

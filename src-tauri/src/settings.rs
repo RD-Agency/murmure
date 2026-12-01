@@ -68,6 +68,20 @@ pub enum WaylandPasteBackend {
     Wtype,
 }
 
+/// Affichage de la pastille pendant la dictée.
+///
+/// Sous Linux Wayland, le compositeur (KWin notamment) ignore la demande « non focalisable » :
+/// la pastille prend le focus de l'application active et le collage part dans la pastille.
+/// `Auto` la masque donc sous Wayland et l'affiche ailleurs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayMode {
+    #[default]
+    Auto,
+    Show,
+    Hide,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -98,6 +112,11 @@ pub struct Settings {
     pub wayland_paste_keys: WaylandPasteKeys,
     /// Linux Wayland : outil de collage (automatique par défaut).
     pub wayland_paste_backend: WaylandPasteBackend,
+    /// Pastille pendant la dictée (automatique : masquée sous Linux Wayland).
+    pub overlay_mode: OverlayMode,
+    /// Pause avant le collage, le temps que le focus revienne à l'application (ms) ;
+    /// `None` = automatique (voir `inject::paste_delay`).
+    pub paste_delay_ms: Option<u32>,
     /// Mot de validation : prononcé en fin de dictée, il est retiré et Entrée suit le collage.
     pub submit_word_enabled: bool,
     pub submit_words: Vec<String>,
@@ -163,6 +182,8 @@ impl Default for Settings {
             restore_clipboard: true,
             wayland_paste_keys: WaylandPasteKeys::default(),
             wayland_paste_backend: WaylandPasteBackend::default(),
+            overlay_mode: OverlayMode::default(),
+            paste_delay_ms: None,
             submit_word_enabled: false,
             submit_words: default_submit_words(),
             sounds: true,
@@ -181,7 +202,10 @@ impl Default for Settings {
 impl Settings {
     /// Plafond effectif de l'audio en octets (entre 100 Mo et 5 Go).
     pub fn audio_cap_bytes(&self) -> u64 {
-        self.audio_cap_mb.clamp(100, crate::history::DEFAULT_AUDIO_CAP_MB) * 1024 * 1024
+        self.audio_cap_mb
+            .clamp(100, crate::history::DEFAULT_AUDIO_CAP_MB)
+            * 1024
+            * 1024
     }
 }
 
@@ -196,14 +220,20 @@ pub fn load(config_dir: &Path) -> Settings {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Settings::default(),
         Err(e) => {
-            log::warn!("Réglages illisibles ({}) : {e} — valeurs par défaut", path.display());
+            log::warn!(
+                "Réglages illisibles ({}) : {e} — valeurs par défaut",
+                path.display()
+            );
             return Settings::default();
         }
     };
     match serde_json::from_str::<Settings>(&raw) {
         Ok(s) => s,
         Err(e) => {
-            log::warn!("Réglages corrompus ({}) : {e} — valeurs par défaut", path.display());
+            log::warn!(
+                "Réglages corrompus ({}) : {e} — valeurs par défaut",
+                path.display()
+            );
             Settings::default()
         }
     }
@@ -257,7 +287,9 @@ pub fn set_api_key(key: &str) -> anyhow::Result<()> {
     if key.is_empty() {
         return match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(anyhow::anyhow!("Suppression de la clé API impossible : {e}")),
+            Err(e) => Err(anyhow::anyhow!(
+                "Suppression de la clé API impossible : {e}"
+            )),
         };
     }
     entry
@@ -270,7 +302,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("murmure-test-{name}-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("murmure-test-{name}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -287,8 +320,22 @@ mod tests {
         assert!(s.restore_clipboard && s.sounds && s.history_enabled);
         assert!(s.keep_audio && s.auto_correct && s.replacements.is_empty());
         assert_eq!(s.audio_cap_bytes(), 5 * 1024 * 1024 * 1024);
-        assert_eq!(Settings { audio_cap_mb: 1 << 40, ..Settings::default() }.audio_cap_bytes(), 5 << 30);
-        assert_eq!(Settings { audio_cap_mb: 0, ..Settings::default() }.audio_cap_bytes(), 100 << 20);
+        assert_eq!(
+            Settings {
+                audio_cap_mb: 1 << 40,
+                ..Settings::default()
+            }
+            .audio_cap_bytes(),
+            5 << 30
+        );
+        assert_eq!(
+            Settings {
+                audio_cap_mb: 0,
+                ..Settings::default()
+            }
+            .audio_cap_bytes(),
+            100 << 20
+        );
         assert!(!s.launch_at_login && !s.onboarding_done);
         assert!(s.input_device.is_none());
         assert!(s.wayland_restore_token.is_none());

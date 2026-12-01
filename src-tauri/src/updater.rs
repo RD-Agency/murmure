@@ -69,7 +69,11 @@ fn silent_install_supported() -> bool {
 }
 
 /// Peut-on redémarrer sans déranger : app inactive depuis assez longtemps et fenêtre masquée.
-pub fn restart_allowed(idle_for: Option<Duration>, window_visible: bool, downloading_model: bool) -> bool {
+pub fn restart_allowed(
+    idle_for: Option<Duration>,
+    window_visible: bool,
+    downloading_model: bool,
+) -> bool {
     !window_visible && !downloading_model && idle_for.is_some_and(|d| d >= IDLE_BEFORE_RESTART)
 }
 
@@ -87,19 +91,27 @@ enum Outcome {
 }
 
 fn info_of(u: &Update) -> UpdateInfo {
-    UpdateInfo { version: u.version.clone(), notes: u.body.clone().filter(|n| !n.trim().is_empty()) }
+    UpdateInfo {
+        version: u.version.clone(),
+        notes: u.body.clone().filter(|n| !n.trim().is_empty()),
+    }
 }
 
 /// Erreurs « normales » : manifeste pas encore publié, plateforme absente → pas de mise à jour.
 fn is_benign(e: &UpdaterError) -> bool {
     matches!(
         e,
-        UpdaterError::ReleaseNotFound | UpdaterError::TargetNotFound(_) | UpdaterError::TargetsNotFound(_)
+        UpdaterError::ReleaseNotFound
+            | UpdaterError::TargetNotFound(_)
+            | UpdaterError::TargetsNotFound(_)
     )
 }
 
 fn is_network(e: &UpdaterError) -> bool {
-    matches!(e, UpdaterError::Reqwest(_) | UpdaterError::Network(_) | UpdaterError::Io(_))
+    matches!(
+        e,
+        UpdaterError::Reqwest(_) | UpdaterError::Network(_) | UpdaterError::Io(_)
+    )
 }
 
 async fn run_check(app: &AppHandle) -> Outcome {
@@ -116,7 +128,10 @@ async fn run_check(app: &AppHandle) -> Outcome {
         }
         Err(e) if is_network(&e) => {
             log::debug!("mise à jour : serveur injoignable ({e})");
-            Outcome::Failed("Impossible de joindre le serveur de mises à jour. Vérifiez votre connexion.".into())
+            Outcome::Failed(
+                "Impossible de joindre le serveur de mises à jour. Vérifiez votre connexion."
+                    .into(),
+            )
         }
         Err(e) => {
             log::debug!("mise à jour : vérification impossible ({e})");
@@ -151,7 +166,12 @@ pub async fn check(app: &AppHandle) -> Result<Option<UpdateInfo>, String> {
         log::debug!("mise à jour : vérification ignorée en mode dev");
         return Ok(None);
     }
-    let staged = app.state::<UpdaterState>().staged.lock().as_ref().map(|st| info_of(&st.update));
+    let staged = app
+        .state::<UpdaterState>()
+        .staged
+        .lock()
+        .as_ref()
+        .map(|st| info_of(&st.update));
     if let Some(info) = staged {
         let _ = app.emit("update-ready", &info);
         return Ok(Some(info));
@@ -179,7 +199,10 @@ pub fn spawn_background(app: &AppHandle) {
             let (phase, generation) = activity(&app);
             idle.observe(phase, generation);
             let staged = app.state::<UpdaterState>().staged.lock().is_some();
-            let installing = app.state::<UpdaterState>().installing.load(Ordering::Relaxed);
+            let installing = app
+                .state::<UpdaterState>()
+                .installing
+                .load(Ordering::Relaxed);
 
             if !staged && !installing && phase == Phase::Idle && Instant::now() >= next_check {
                 next_check = Instant::now() + CHECK_INTERVAL;
@@ -192,7 +215,11 @@ pub fn spawn_background(app: &AppHandle) {
                     Outcome::Failed(msg) => log::debug!("mise à jour : {msg}"),
                 }
             } else if staged
-                && restart_allowed(idle.idle_for(), main_window_visible(&app), downloading_model(&app))
+                && restart_allowed(
+                    idle.idle_for(),
+                    main_window_visible(&app),
+                    downloading_model(&app),
+                )
             {
                 log::info!("mise à jour prête et app inactive : redémarrage silencieux");
                 apply_staged(&app, true, true);
@@ -232,7 +259,8 @@ fn activity(app: &AppHandle) -> (Phase, u64) {
 }
 
 fn main_window_visible(app: &AppHandle) -> bool {
-    app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false))
+    app.get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
 fn downloading_model(app: &AppHandle) -> bool {
@@ -247,7 +275,11 @@ async fn stage(app: &AppHandle, update: Update) {
         return;
     }
     let _guard = InstallGuard(&state.installing);
-    log::info!("mise à jour {} trouvée, téléchargement silencieux : {}", update.version, update.download_url);
+    log::info!(
+        "mise à jour {} trouvée, téléchargement silencieux : {}",
+        update.version,
+        update.download_url
+    );
     let bytes = match update.download(|_, _| {}, || {}).await {
         Ok(b) => b,
         Err(e) => {
@@ -267,7 +299,10 @@ async fn stage(app: &AppHandle, update: Update) {
         None
     };
     let info = info_of(&update);
-    log::info!("mise à jour {} prête, appliquée au prochain redémarrage", info.version);
+    log::info!(
+        "mise à jour {} prête, appliquée au prochain redémarrage",
+        info.version
+    );
     *state.pending.lock() = None;
     *state.staged.lock() = Some(Staged { update, bytes });
     crate::tray::show_update_ready(app, &info.version);
@@ -280,9 +315,14 @@ async fn stage(app: &AppHandle, update: Update) {
 /// l'installeur (Windows, qui quitte l'app). `hidden` : relance sans fenêtre. Sans effet si
 /// aucune mise à jour n'est prête.
 pub fn apply_staged(app: &AppHandle, hidden: bool, restart: bool) {
-    let Some(staged) = app.state::<UpdaterState>().staged.lock().take() else { return };
+    let Some(staged) = app.state::<UpdaterState>().staged.lock().take() else {
+        return;
+    };
     if hidden {
-        let marker = app.state::<AppState>().config_dir.join(RELAUNCH_HIDDEN_MARKER);
+        let marker = app
+            .state::<AppState>()
+            .config_dir
+            .join(RELAUNCH_HIDDEN_MARKER);
         if let Err(e) = std::fs::write(&marker, b"") {
             log::warn!("mise à jour : marqueur de relance masquée : {e}");
         }
@@ -292,7 +332,11 @@ pub fn apply_staged(app: &AppHandle, hidden: bool, restart: bool) {
             let update = staged.update.restart_after_install(restart);
             if let Err(e) = update.install(&bytes) {
                 log::warn!("mise à jour : échec de l'installeur ({e})");
-                let _ = std::fs::remove_file(app.state::<AppState>().config_dir.join(RELAUNCH_HIDDEN_MARKER));
+                let _ = std::fs::remove_file(
+                    app.state::<AppState>()
+                        .config_dir
+                        .join(RELAUNCH_HIDDEN_MARKER),
+                );
             }
         }
         None if restart => app.restart(),
@@ -341,7 +385,11 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
     };
 
     crate::tray::set_update_installing(app, true);
-    log::info!("téléchargement de la mise à jour {} : {}", update.version, update.download_url);
+    log::info!(
+        "téléchargement de la mise à jour {} : {}",
+        update.version,
+        update.download_url
+    );
     let progress_app = app.clone();
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now() - Duration::from_secs(1);
@@ -366,7 +414,10 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
             Err(e) => Err(describe_error(&e)),
         }
     } else {
-        update.download_and_install(on_chunk, on_finish).await.map_err(|e| describe_error(&e))
+        update
+            .download_and_install(on_chunk, on_finish)
+            .await
+            .map_err(|e| describe_error(&e))
     };
 
     if let Err(msg) = result {
@@ -398,16 +449,27 @@ mod linux_rpm {
             // aussi avec un `localpkg_gpgcheck` activé.
             &["dnf", "install", "-y", "--nogpgcheck"]
         } else if has_zypper {
-            &["zypper", "--non-interactive", "install", "--allow-unsigned-rpm"]
+            &[
+                "zypper",
+                "--non-interactive",
+                "install",
+                "--allow-unsigned-rpm",
+            ]
         } else {
             &["rpm", "-U", "--nosignature"]
         };
-        args.iter().map(|a| a.to_string()).chain(std::iter::once(path.to_string())).collect()
+        args.iter()
+            .map(|a| a.to_string())
+            .chain(std::iter::once(path.to_string()))
+            .collect()
     }
 
     #[cfg(target_os = "linux")]
     pub(super) fn applies() -> bool {
-        matches!(tauri::utils::platform::bundle_type(), Some(tauri::utils::config::BundleType::Rpm))
+        matches!(
+            tauri::utils::platform::bundle_type(),
+            Some(tauri::utils::config::BundleType::Rpm)
+        )
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -419,7 +481,9 @@ mod linux_rpm {
     fn on_path(bin: &str) -> bool {
         std::env::var_os("PATH")
             .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-            || ["/usr/bin", "/usr/sbin", "/bin", "/sbin"].iter().any(|d| std::path::Path::new(d).join(bin).is_file())
+            || ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]
+                .iter()
+                .any(|d| std::path::Path::new(d).join(bin).is_file())
     }
 
     #[cfg(target_os = "linux")]
@@ -438,10 +502,17 @@ mod linux_rpm {
         }
         // pkexec : 126 = mot de passe refusé ou fenêtre fermée, 127 = non autorisé.
         if matches!(out.status.code(), Some(126 | 127)) {
-            return Err("Mise à jour annulée : le mot de passe administrateur n'a pas été donné.".into());
+            return Err(
+                "Mise à jour annulée : le mot de passe administrateur n'a pas été donné.".into(),
+            );
         }
         let err = String::from_utf8_lossy(&out.stderr);
-        let tail: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).rev().take(3).collect();
+        let tail: Vec<&str> = err
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .rev()
+            .take(3)
+            .collect();
         log::warn!("{} : {err}", cmd[0]);
         Err(format!(
             "Échec de l'installation ({}) : {}",
@@ -463,7 +534,9 @@ mod tests {
     #[test]
     fn manifeste_absent_est_benin() {
         assert!(is_benign(&UpdaterError::ReleaseNotFound));
-        assert!(is_benign(&UpdaterError::TargetsNotFound(vec!["darwin-aarch64".into()])));
+        assert!(is_benign(&UpdaterError::TargetsNotFound(vec![
+            "darwin-aarch64".into()
+        ])));
         assert!(!is_benign(&UpdaterError::EmptyEndpoints));
     }
 
@@ -478,8 +551,14 @@ mod tests {
         let long = Some(IDLE_BEFORE_RESTART);
         assert!(restart_allowed(long, false, false));
         assert!(!restart_allowed(long, true, false), "fenêtre visible");
-        assert!(!restart_allowed(long, false, true), "modèle en téléchargement");
-        assert!(!restart_allowed(Some(Duration::from_secs(10)), false, false), "inactif depuis peu");
+        assert!(
+            !restart_allowed(long, false, true),
+            "modèle en téléchargement"
+        );
+        assert!(
+            !restart_allowed(Some(Duration::from_secs(10)), false, false),
+            "inactif depuis peu"
+        );
         assert!(!restart_allowed(None, false, false), "dictée en cours");
     }
 
@@ -510,16 +589,43 @@ mod tests {
     #[test]
     fn commande_rpm_selon_la_distribution() {
         let p = "/tmp/m.rpm";
-        assert_eq!(linux_rpm::command(true, false, p), ["dnf", "install", "-y", "--nogpgcheck", p]);
-        assert_eq!(linux_rpm::command(false, true, p), ["zypper", "--non-interactive", "install", "--allow-unsigned-rpm", p]);
-        assert_eq!(linux_rpm::command(false, false, p), ["rpm", "-U", "--nosignature", p]);
+        assert_eq!(
+            linux_rpm::command(true, false, p),
+            ["dnf", "install", "-y", "--nogpgcheck", p]
+        );
+        assert_eq!(
+            linux_rpm::command(false, true, p),
+            [
+                "zypper",
+                "--non-interactive",
+                "install",
+                "--allow-unsigned-rpm",
+                p
+            ]
+        );
+        assert_eq!(
+            linux_rpm::command(false, false, p),
+            ["rpm", "-U", "--nosignature", p]
+        );
     }
 
     #[test]
     fn payloads_serialises() {
-        let i = UpdateInfo { version: "0.2.0".into(), notes: None };
-        assert_eq!(serde_json::to_string(&i).unwrap(), r#"{"version":"0.2.0","notes":null}"#);
-        let p = UpdateProgress { downloaded: 5, total: 10 };
-        assert_eq!(serde_json::to_string(&p).unwrap(), r#"{"downloaded":5,"total":10}"#);
+        let i = UpdateInfo {
+            version: "0.2.0".into(),
+            notes: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&i).unwrap(),
+            r#"{"version":"0.2.0","notes":null}"#
+        );
+        let p = UpdateProgress {
+            downloaded: 5,
+            total: 10,
+        };
+        assert_eq!(
+            serde_json::to_string(&p).unwrap(),
+            r#"{"downloaded":5,"total":10}"#
+        );
     }
 }

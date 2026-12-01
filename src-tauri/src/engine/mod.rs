@@ -27,7 +27,10 @@ pub struct Transcript {
 impl From<String> for Transcript {
     /// Texte sans confiance par mot (moteur distant, tests).
     fn from(text: String) -> Self {
-        Self { text, words: Vec::new() }
+        Self {
+            text,
+            words: Vec::new(),
+        }
     }
 }
 
@@ -42,7 +45,10 @@ impl TranscribeOptions {
 
     /// Prompt initial effectif : `None` si absent ou vide.
     pub(crate) fn prompt(&self) -> Option<&str> {
-        self.initial_prompt.as_deref().map(str::trim).filter(|p| !p.is_empty())
+        self.initial_prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
     }
 }
 
@@ -96,8 +102,21 @@ const HALLUCINATED_FRAGMENTS: &[&str] = &["amara.org", "radio-canada", "st' 501"
 
 /// Mots non vocaux que Whisper écrit entre crochets, parenthèses ou astérisques.
 const NON_SPEECH_TAGS: &[&str] = &[
-    "musique", "music", "rires", "rire", "applaudissements", "applause", "laughter", "silence",
-    "bruit", "bruits", "inaudible", "blank_audio", "toux", "soupir", "noise",
+    "musique",
+    "music",
+    "rires",
+    "rire",
+    "applaudissements",
+    "applause",
+    "laughter",
+    "silence",
+    "bruit",
+    "bruits",
+    "inaudible",
+    "blank_audio",
+    "toux",
+    "soupir",
+    "noise",
 ];
 
 /// Nettoie une transcription brute : balises non vocales, hallucinations classiques,
@@ -147,7 +166,9 @@ fn strip_tags(text: &str) -> String {
         {
             let tag = rest[1..1 + end].trim().to_lowercase();
             let is_tag = c == '['
-                || NON_SPEECH_TAGS.iter().any(|t| tag == *t || tag.starts_with(&format!("{t} ")));
+                || NON_SPEECH_TAGS
+                    .iter()
+                    .any(|t| tag == *t || tag.starts_with(&format!("{t} ")));
             if is_tag {
                 out.push(' ');
                 rest = &rest[1 + end + close.len_utf8()..];
@@ -206,14 +227,20 @@ mod tests {
         assert_eq!(wav.len(), 44 + samples.len() * 2);
         let r = hound::WavReader::new(Cursor::new(wav)).unwrap();
         let spec = r.spec();
-        assert_eq!((spec.channels, spec.sample_rate, spec.bits_per_sample), (1, 16_000, 16));
+        assert_eq!(
+            (spec.channels, spec.sample_rate, spec.bits_per_sample),
+            (1, 16_000, 16)
+        );
         let back: Vec<i16> = r.into_samples::<i16>().map(Result::unwrap).collect();
         assert_eq!(back, vec![0, 16383, -16383, i16::MAX]);
     }
 
     #[test]
     fn nettoyage_hallucinations() {
-        assert_eq!(clean_transcript(" Sous-titres réalisés par la communauté d'Amara.org"), "");
+        assert_eq!(
+            clean_transcript(" Sous-titres réalisés par la communauté d'Amara.org"),
+            ""
+        );
         assert_eq!(clean_transcript("Merci d'avoir regardé cette vidéo !"), "");
         assert_eq!(clean_transcript("[Musique]"), "");
         assert_eq!(clean_transcript("(musique) ♪ ♪"), "");
@@ -226,22 +253,34 @@ mod tests {
             clean_transcript("[BLANK_AUDIO] Il a dit (en riant) que c'était bon. *rires*"),
             "Il a dit (en riant) que c'était bon."
         );
-        assert_eq!(clean_transcript("Version 2.0 prête ? Oui !"), "Version 2.0 prête ? Oui !");
+        assert_eq!(
+            clean_transcript("Version 2.0 prête ? Oui !"),
+            "Version 2.0 prête ? Oui !"
+        );
     }
 
     #[test]
     fn jetons_speciaux_retires() {
-        assert_eq!(clean_transcript("<|0.00|> Bonjour Maître.<|2.40|><|2.40|> Je vous écris.<|5.12|>"), "Bonjour Maître. Je vous écris.");
+        assert_eq!(
+            clean_transcript("<|0.00|> Bonjour Maître.<|2.40|><|2.40|> Je vous écris.<|5.12|>"),
+            "Bonjour Maître. Je vous écris."
+        );
         assert_eq!(clean_transcript("<|fr|><|transcribe|> Bonjour"), "Bonjour");
         assert_eq!(clean_transcript("a <| b |> c"), "a <| b |> c");
     }
 
     #[test]
     fn options_effectives() {
-        let o = TranscribeOptions { language: Some("auto".into()), initial_prompt: Some("  ".into()) };
+        let o = TranscribeOptions {
+            language: Some("auto".into()),
+            initial_prompt: Some("  ".into()),
+        };
         assert_eq!(o.language_code(), None);
         assert_eq!(o.prompt(), None);
-        let o = TranscribeOptions { language: Some("fr".into()), initial_prompt: Some("Murmure".into()) };
+        let o = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: Some("Murmure".into()),
+        };
         assert_eq!(o.language_code(), Some("fr"));
         assert_eq!(o.prompt(), Some("Murmure"));
     }

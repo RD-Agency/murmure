@@ -8,8 +8,15 @@
 //! - sur macOS, affichage par `orderFrontRegardless` (n'active pas l'app, ne rend pas
 //!   la fenêtre « key »), niveau au-dessus des apps plein écran et comportement
 //!   `CanJoinAllSpaces | FullScreenAuxiliary | Stationary | IgnoresCycle`.
+//!
+//! Sous Linux Wayland, le compositeur ignore « non focalisable » (KWin active la fenêtre à son
+//! affichage) : la pastille vole le focus et le collage part dans la pastille au lieu de KMail.
+//! Elle y est donc masquée par défaut ([`OverlayMode::Auto`]) ; les erreurs passent alors par une
+//! notification du bureau, qui ne prend pas le focus.
 
 use tauri::{AppHandle, Manager, PhysicalPosition, WebviewWindow};
+
+use crate::settings::OverlayMode;
 
 pub const LABEL: &str = "overlay";
 /// Distance au bas de la zone de travail (points logiques).
@@ -36,7 +43,10 @@ pub fn init(app: &AppHandle) {
     #[cfg(not(target_os = "linux"))]
     log_err("set_ignore_cursor_events", w.set_ignore_cursor_events(true));
     log_err("set_always_on_top", w.set_always_on_top(true));
-    log_err("set_visible_on_all_workspaces", w.set_visible_on_all_workspaces(true));
+    log_err(
+        "set_visible_on_all_workspaces",
+        w.set_visible_on_all_workspaces(true),
+    );
     log_err("set_skip_taskbar", w.set_skip_taskbar(true));
 
     #[cfg(target_os = "macos")]
@@ -69,9 +79,31 @@ fn position(app: &AppHandle, w: &WebviewWindow) {
     }
 }
 
+/// La pastille s'affiche-t-elle avec ce réglage ? `Auto` : partout sauf sous Linux Wayland.
+pub fn enabled_for(mode: OverlayMode, linux_wayland: bool) -> bool {
+    match mode {
+        OverlayMode::Show => true,
+        OverlayMode::Hide => false,
+        OverlayMode::Auto => !linux_wayland,
+    }
+}
+
+fn linux_wayland() -> bool {
+    cfg!(target_os = "linux") && crate::wayland::is_wayland_session()
+}
+
+/// Réglage courant.
+pub fn enabled(app: &AppHandle) -> bool {
+    let mode = app
+        .try_state::<crate::state::AppState>()
+        .map(|s| s.settings().overlay_mode)
+        .unwrap_or_default();
+    enabled_for(mode, linux_wayland())
+}
+
 pub fn show(app: &AppHandle) {
     // Fenêtre dictaphone ouverte : elle affiche déjà l'état (enregistrement, erreurs).
-    if crate::dictaphone::is_active(app) {
+    if crate::dictaphone::is_active(app) || !enabled(app) {
         return;
     }
     let Some(w) = window(app) else { return };
@@ -91,6 +123,49 @@ pub fn show(app: &AppHandle) {
     if let Err(e) = w.set_ignore_cursor_events(true) {
         log::warn!("overlay : set_ignore_cursor_events : {e}");
     }
+}
+
+/// Masque la pastille juste avant le collage, pour rendre le focus à l'application.
+/// Renvoie `true` si elle était affichée (le collage doit alors attendre le retour du focus).
+pub fn hide_for_paste(app: &AppHandle) -> bool {
+    let Some(w) = window(app) else { return false };
+    let shown = w.is_visible().unwrap_or(false);
+    if shown {
+        hide(app);
+    }
+    shown
+}
+
+/// Pastille masquée (Linux) : l'erreur passe par une notification du bureau (`notify-send`),
+/// qui ne prend pas le focus. Sans `notify-send`, seule l'icône de la barre système change.
+pub fn notify_error(app: &AppHandle, message: &str) {
+    if crate::dictaphone::is_active(app) || enabled(app) {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let spawned = std::process::Command::new("notify-send")
+            .args([
+                "--app-name=Murmure",
+                "--icon=murmure",
+                "--expire-time=4000",
+                "Murmure",
+                message,
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match spawned {
+            // Récolte le processus en arrière-plan (pas de zombie).
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());
+            }
+            Err(e) => log::debug!("notification : notify-send indisponible ({e})"),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = message;
 }
 
 pub fn hide(app: &AppHandle) {
@@ -116,7 +191,10 @@ mod macos {
     const POPUP_MENU_LEVEL: isize = 101;
 
     fn ns_window(w: &WebviewWindow) -> Option<*mut AnyObject> {
-        w.ns_window().ok().map(|p| p.cast::<AnyObject>()).filter(|p| !p.is_null())
+        w.ns_window()
+            .ok()
+            .map(|p| p.cast::<AnyObject>())
+            .filter(|p| !p.is_null())
     }
 
     /// À appeler sur le thread principal.
@@ -125,8 +203,7 @@ mod macos {
         // SAFETY: pointeur NSWindow valide fourni par Tauri, appel sur le thread principal.
         unsafe {
             let _: () = msg_send![ns, setLevel: POPUP_MENU_LEVEL];
-            let behavior =
-                CAN_JOIN_ALL_SPACES | STATIONARY | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY;
+            let behavior = CAN_JOIN_ALL_SPACES | STATIONARY | IGNORES_CYCLE | FULL_SCREEN_AUXILIARY;
             let _: () = msg_send![ns, setCollectionBehavior: behavior];
             let _: () = msg_send![ns, setHidesOnDeactivate: false];
             let _: () = msg_send![ns, setIgnoresMouseEvents: true];
@@ -142,5 +219,18 @@ mod macos {
         unsafe {
             let _: () = msg_send![ns, orderFrontRegardless];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pastille_masquee_sous_wayland_en_automatique() {
+        assert!(enabled_for(OverlayMode::Auto, false));
+        assert!(!enabled_for(OverlayMode::Auto, true));
+        assert!(enabled_for(OverlayMode::Show, true));
+        assert!(!enabled_for(OverlayMode::Hide, false));
     }
 }

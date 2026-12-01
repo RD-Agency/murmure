@@ -2,10 +2,10 @@
 //! Moteur serveur : `POST /v1/audio/transcriptions` compatible OpenAI (OpenAI, Groq,
 //! notre serveur faster-whisper…), authentification Bearer.
 
-use super::{clean_transcript, encode_wav, TranscribeOptions};
+use super::{TranscribeOptions, clean_transcript, encode_wav};
 use anyhow::{anyhow, bail};
-use reqwest::multipart::{Form, Part};
 use reqwest::StatusCode;
+use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,11 @@ struct TranscriptionResponse {
 
 impl RemoteEngine {
     /// Envoie l'audio au serveur et renvoie le texte nettoyé.
-    pub async fn transcribe(&self, samples: &[f32], opts: &TranscribeOptions) -> anyhow::Result<String> {
+    pub async fn transcribe(
+        &self,
+        samples: &[f32],
+        opts: &TranscribeOptions,
+    ) -> anyhow::Result<String> {
         let raw = self.request(samples, opts).await?;
         Ok(clean_transcript(&raw))
     }
@@ -35,13 +39,21 @@ impl RemoteEngine {
     /// Vérifie la connexion en envoyant 1 s de silence.
     pub async fn test(&self) -> anyhow::Result<String> {
         let started = Instant::now();
-        self.request(&vec![0.0; 16_000], &TranscribeOptions::default()).await?;
-        Ok(format!("Connexion OK ({} ms)", started.elapsed().as_millis()))
+        self.request(&vec![0.0; 16_000], &TranscribeOptions::default())
+            .await?;
+        Ok(format!(
+            "Connexion OK ({} ms)",
+            started.elapsed().as_millis()
+        ))
     }
 
     async fn request(&self, samples: &[f32], opts: &TranscribeOptions) -> anyhow::Result<String> {
         let url = normalize_endpoint(&self.endpoint)?;
-        let model = if self.model.trim().is_empty() { "whisper-large-v3-turbo" } else { self.model.trim() };
+        let model = if self.model.trim().is_empty() {
+            "whisper-large-v3-turbo"
+        } else {
+            self.model.trim()
+        };
 
         let file = Part::bytes(encode_wav(samples))
             .file_name("audio.wav")
@@ -65,7 +77,12 @@ impl RemoteEngine {
             .build()
             .map_err(|e| anyhow!("Client HTTP : {e}"))?;
         let mut req = client.post(&url).multipart(form);
-        if let Some(key) = self.api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        if let Some(key) = self
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+        {
             req = req.bearer_auth(key);
         }
 
@@ -106,7 +123,10 @@ pub(crate) fn normalize_endpoint(raw: &str) -> anyhow::Result<String> {
 
 fn network_error(url: &str, e: &reqwest::Error) -> anyhow::Error {
     if e.is_timeout() {
-        anyhow!("Le serveur ne répond pas (délai de {} s dépassé)", TIMEOUT.as_secs())
+        anyhow!(
+            "Le serveur ne répond pas (délai de {} s dépassé)",
+            TIMEOUT.as_secs()
+        )
     } else if e.is_connect() {
         anyhow!("Connexion impossible à {url} (serveur injoignable ou hors ligne)")
     } else {
@@ -175,17 +195,34 @@ mod tests {
 
     #[test]
     fn messages_erreur() {
-        let openai = r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#;
-        assert_eq!(http_error(StatusCode::UNAUTHORIZED, openai), "Clé API refusée : Incorrect API key provided");
-        assert_eq!(http_error(StatusCode::NOT_FOUND, "<html>"), "Endpoint introuvable (vérifiez l'URL)");
-        assert_eq!(http_error(StatusCode::UNAUTHORIZED, r#"{"detail":"Invalid token"}"#), "Clé API refusée : Invalid token");
+        let openai =
+            r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}}"#;
+        assert_eq!(
+            http_error(StatusCode::UNAUTHORIZED, openai),
+            "Clé API refusée : Incorrect API key provided"
+        );
+        assert_eq!(
+            http_error(StatusCode::NOT_FOUND, "<html>"),
+            "Endpoint introuvable (vérifiez l'URL)"
+        );
+        assert_eq!(
+            http_error(StatusCode::UNAUTHORIZED, r#"{"detail":"Invalid token"}"#),
+            "Clé API refusée : Invalid token"
+        );
     }
 
     #[tokio::test]
     async fn serveur_injoignable() {
-        let e = RemoteEngine { endpoint: "http://127.0.0.1:9".into(), api_key: None, model: String::new() };
+        let e = RemoteEngine {
+            endpoint: "http://127.0.0.1:9".into(),
+            api_key: None,
+            model: String::new(),
+        };
         let err = e.test().await.unwrap_err().to_string();
-        assert!(err.contains("Connexion impossible") || err.contains("réseau"), "{err}");
+        assert!(
+            err.contains("Connexion impossible") || err.contains("réseau"),
+            "{err}"
+        );
     }
 
     /// Bout en bout contre un serveur réel (ex. `server/` lancé en local) :
@@ -198,15 +235,28 @@ mod tests {
         let key = std::env::var("MURMURE_E2E_KEY").ok();
         let wav = std::env::var("MURMURE_TEST_WAV").expect("MURMURE_TEST_WAV");
         let mut reader = hound::WavReader::open(wav).expect("wav");
-        let samples: Vec<f32> = reader.samples::<i16>().map(|s| s.unwrap() as f32 / 32768.0).collect();
-        let e = RemoteEngine { endpoint: url, api_key: key, model: "whisper-large-v3-turbo".into() };
+        let samples: Vec<f32> = reader
+            .samples::<i16>()
+            .map(|s| s.unwrap() as f32 / 32768.0)
+            .collect();
+        let e = RemoteEngine {
+            endpoint: url,
+            api_key: key,
+            model: "whisper-large-v3-turbo".into(),
+        };
         println!("test : {}", e.test().await.expect("test"));
-        let opts = TranscribeOptions { language: Some("fr".into()), initial_prompt: None };
+        let opts = TranscribeOptions {
+            language: Some("fr".into()),
+            initial_prompt: None,
+        };
         let t0 = std::time::Instant::now();
         let text = e.transcribe(&samples, &opts).await.expect("transcribe");
         println!("texte : {text} ({} ms)", t0.elapsed().as_millis());
         assert!(text.to_lowercase().contains("dictée"));
-        let bad = RemoteEngine { api_key: Some("mrm_mauvaise_cle_0000000000".into()), ..e };
+        let bad = RemoteEngine {
+            api_key: Some("mrm_mauvaise_cle_0000000000".into()),
+            ..e
+        };
         println!("mauvaise clé : {}", bad.test().await.unwrap_err());
     }
 }

@@ -12,7 +12,7 @@ use crate::chunking::{ChunkedSession, SegmentConfig, SegmentFn};
 use crate::engine::{LocalEngine, RemoteEngine, TranscribeOptions, Transcript};
 use crate::history::{self, NewDictation};
 use crate::inject::{self, Outcome};
-use crate::settings::{EngineKind, Settings};
+use crate::settings::{EngineKind, PasteMode, Settings};
 use crate::state::{AppState, LoadedEngine, Phase};
 use crate::{hotkey, install, models, overlay, tray};
 use serde::Serialize;
@@ -41,7 +41,8 @@ const SILENCE_HINT_AFTER: Duration = Duration::from_millis(1500);
 const MONITOR_SOURCE_MSG: &str = "Micro par défaut = sortie audio : choisissez votre micro";
 const SILENT_MSG: &str = "Aucun son capté : vérifiez le micro dans Réglages";
 
-pub const NO_MODEL_MSG: &str = "Aucun modèle local téléchargé — ouvrez Murmure pour en installer un";
+pub const NO_MODEL_MSG: &str =
+    "Aucun modèle local téléchargé — ouvrez Murmure pour en installer un";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -81,13 +82,11 @@ pub fn spawn_worker(app: AppHandle, rx: Receiver<Command>) {
                     Command::Start { hands_free } => start(&app, hands_free),
                     Command::Stop => stop(&app),
                     Command::Cancel => cancel(&app),
-                    Command::Toggle => {
-                        match app.state::<AppState>().phase() {
-                            Phase::Recording => stop(&app),
-                            Phase::Idle => start(&app, true),
-                            Phase::Transcribing => {}
-                        }
-                    }
+                    Command::Toggle => match app.state::<AppState>().phase() {
+                        Phase::Recording => stop(&app),
+                        Phase::Idle => start(&app, true),
+                        Phase::Transcribing => {}
+                    },
                     Command::HandsFree => set_hands_free(&app),
                 }
             }
@@ -98,7 +97,14 @@ pub fn spawn_worker(app: AppHandle, rx: Receiver<Command>) {
 }
 
 fn emit_state(app: &AppHandle, state: &str, message: Option<&str>, hands_free: Option<bool>) {
-    if let Err(e) = app.emit("dictation-state", StatePayload { state, message, hands_free }) {
+    if let Err(e) = app.emit(
+        "dictation-state",
+        StatePayload {
+            state,
+            message,
+            hands_free,
+        },
+    ) {
         log::warn!("émission dictation-state : {e}");
     }
 }
@@ -133,6 +139,7 @@ fn fail(app: &AppHandle, message: &str) {
     hotkey::unregister_escape(app);
     emit_state(app, "error", Some(message), None);
     overlay::show(app);
+    overlay::notify_error(app, message);
     tray::update(app, Phase::Idle);
     if message == NO_MODEL_MSG {
         tray::show_main(app, Some("home"));
@@ -160,7 +167,9 @@ fn preflight(app: &AppHandle, state: &AppState, settings: &Settings) -> Result<(
         EngineKind::Local => {
             if models::model_path(&state.data_dir, &settings.local_model).is_none() {
                 // Pas de modèle : installation automatique (ou progression de celle en cours).
-                return Err(install::on_dictation_without_model(app, settings).unwrap_or_else(|e| e));
+                return Err(
+                    install::on_dictation_without_model(app, settings).unwrap_or_else(|e| e)
+                );
             }
         }
         EngineKind::Remote => {
@@ -203,10 +212,16 @@ fn start(app: &AppHandle, hands_free: bool) {
     let origin = Instant::now();
     // Baisse du volume : rétabli quand la capture se termine (arrêt, annulation, erreur), car le
     // `Duck` vit dans cette fonction, détenue par le thread audio.
-    let duck = settings.duck_volume.then(|| crate::ducking::Duck::start(&state.config_dir));
+    let duck = settings
+        .duck_volume
+        .then(|| crate::ducking::Duck::start(&state.config_dir));
     // Dictaphone : on réfléchit entre deux phrases, pas d'arrêt automatique sur silence.
     let dictaphone = crate::dictaphone::is_active(app);
-    let auto_stop = AutoStop::new(if dictaphone { 0 } else { settings.auto_stop_silence_ms });
+    let auto_stop = AutoStop::new(if dictaphone {
+        0
+    } else {
+        settings.auto_stop_silence_ms
+    });
     let on_level = move |level: f32| {
         let _volume = &duck;
         auto_stop.feed(&level_app, level);
@@ -226,7 +241,8 @@ fn start(app: &AppHandle, hands_free: bool) {
         .then(|| start_segments(app, &settings, cancel.clone()))
         .flatten();
     let sink = segments.as_ref().map(|s| Box::new(s.sink()) as AudioSink);
-    let recorder = match Recorder::start_with_sink(settings.input_device.as_deref(), on_level, sink) {
+    let recorder = match Recorder::start_with_sink(settings.input_device.as_deref(), on_level, sink)
+    {
         Ok(r) => r,
         Err(e) => {
             fail(app, &format!("Micro indisponible : {e}"));
@@ -271,14 +287,22 @@ struct AutoStop {
 
 impl AutoStop {
     fn new(silence_ms: u32) -> Self {
-        let detector = (silence_ms > 0)
-            .then(|| parking_lot::Mutex::new(crate::silence::SilenceDetector::new(Duration::from_millis(silence_ms.into()))));
-        Self { detector, sent: std::sync::atomic::AtomicBool::new(false) }
+        let detector = (silence_ms > 0).then(|| {
+            parking_lot::Mutex::new(crate::silence::SilenceDetector::new(Duration::from_millis(
+                silence_ms.into(),
+            )))
+        });
+        Self {
+            detector,
+            sent: std::sync::atomic::AtomicBool::new(false),
+        }
     }
 
     /// Appelé à chaque mesure de niveau (thread audio) : envoie `Stop`, comme un second appui.
     fn feed(&self, app: &AppHandle, level: f32) {
-        let Some(detector) = &self.detector else { return };
+        let Some(detector) = &self.detector else {
+            return;
+        };
         if self.sent.load(Ordering::Relaxed) || !detector.lock().feed(level, Instant::now()) {
             return;
         }
@@ -301,7 +325,11 @@ fn chunking_enabled() -> bool {
 }
 
 /// Démarre la transcription au fil de l'enregistrement avec le moteur local.
-fn start_segments(app: &AppHandle, settings: &Settings, cancel: Arc<AtomicBool>) -> Option<ChunkedSession> {
+fn start_segments(
+    app: &AppHandle,
+    settings: &Settings,
+    cancel: Arc<AtomicBool>,
+) -> Option<ChunkedSession> {
     let (opts, _) = transcribe_options(settings);
     let app_for_partial = app.clone();
     let app = app.clone();
@@ -326,7 +354,10 @@ fn start_segments(app: &AppHandle, settings: &Settings, cancel: Arc<AtomicBool>)
                 vocabulary: &partial_settings.initial_prompt,
                 punctuation: Some(&partial_settings.punctuation),
             };
-            crate::dictaphone::push_partial(&partial_app, &crate::postprocess::finalize(raw, &opts).text);
+            crate::dictaphone::push_partial(
+                &partial_app,
+                &crate::postprocess::finalize(raw, &opts).text,
+            );
         }
     });
     ChunkedSession::start(cfg, opts, cancel, transcribe, Some(on_partial))
@@ -336,14 +367,18 @@ fn start_segments(app: &AppHandle, settings: &Settings, cancel: Arc<AtomicBool>)
 
 /// Options de transcription des réglages, et ponctuation dictée active ou non.
 fn transcribe_options(settings: &Settings) -> (TranscribeOptions, bool) {
-    let spoken_punctuation = settings.spoken_punctuation && matches!(settings.language.trim(), "fr" | "auto" | "");
+    let spoken_punctuation =
+        settings.spoken_punctuation && matches!(settings.language.trim(), "fr" | "auto" | "");
     let opts = TranscribeOptions {
         language: match settings.language.trim() {
             "" | "auto" => None,
             l => Some(l.to_string()),
         },
         // Vocabulaire des commandes seulement en français fixé : en détection auto, il biaiserait la langue.
-        initial_prompt: initial_prompt(&settings.initial_prompt, spoken_punctuation && settings.language.trim() == "fr"),
+        initial_prompt: initial_prompt(
+            &settings.initial_prompt,
+            spoken_punctuation && settings.language.trim() == "fr",
+        ),
     };
     (opts, spoken_punctuation)
 }
@@ -369,7 +404,13 @@ fn stop(app: &AppHandle) {
         }
         d.phase = Phase::Transcribing;
         let cancel = d.cancel.clone().unwrap_or_default();
-        (d.recorder.take(), d.segments.take(), cancel, d.started_at.take(), d.generation)
+        (
+            d.recorder.take(),
+            d.segments.take(),
+            cancel,
+            d.started_at.take(),
+            d.generation,
+        )
     };
     hotkey::unregister_escape(app);
     let settings = state.settings();
@@ -428,7 +469,16 @@ fn stop(app: &AppHandle) {
     let duration_ms = duration.as_millis() as u64;
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        transcribe_and_deliver(app, samples, segments, cancel, settings, generation, duration_ms).await;
+        transcribe_and_deliver(
+            app,
+            samples,
+            segments,
+            cancel,
+            settings,
+            generation,
+            duration_ms,
+        )
+        .await;
     });
 }
 
@@ -513,7 +563,10 @@ async fn transcribe_and_deliver(
             let res = engine
                 .transcribe(&samples, &opts)
                 .await
-                .map(|text| Transcript { text, words: Vec::new() })
+                .map(|text| Transcript {
+                    text,
+                    words: Vec::new(),
+                })
                 .map_err(|e| format!("Échec de la transcription distante : {e}"));
             (res, settings.remote_model.clone())
         }
@@ -566,10 +619,23 @@ async fn transcribe_and_deliver(
     let app2 = app.clone();
     let to_paste = text.clone();
     let (mode, restore) = (settings.paste_mode, settings.restore_clipboard);
-    let outcome = tauri::async_runtime::spawn_blocking(move || inject::deliver(&app2, &to_paste, mode, restore, submit))
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|r| r);
+    let delay_setting = settings.paste_delay_ms;
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        if mode == PasteMode::Paste {
+            // La pastille peut détenir le focus (Wayland) : on la masque avant le collage, puis on
+            // laisse au compositeur le temps de rendre le focus à l'application.
+            let overlay_was_shown = overlay::hide_for_paste(&app2);
+            let delay = inject::paste_delay(delay_setting, overlay_was_shown, inject::is_wayland());
+            if !delay.is_zero() {
+                log::info!("collage dans {} ms (retour du focus)", delay.as_millis());
+                std::thread::sleep(delay);
+            }
+        }
+        inject::deliver(&app2, &to_paste, mode, restore, submit)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
     if text.is_empty() {
         // Mot de validation seul : Entrée envoyée, rien à mémoriser.
         match outcome {
@@ -618,14 +684,19 @@ pub fn ensure_local_engine(app: &AppHandle, model_id: &str) -> Result<Arc<LocalE
     if let Some(e) = cached(&state) {
         return Ok(e);
     }
-    let path = models::model_path(&state.data_dir, model_id).ok_or_else(|| NO_MODEL_MSG.to_string())?;
+    let path =
+        models::model_path(&state.data_dir, model_id).ok_or_else(|| NO_MODEL_MSG.to_string())?;
     log::info!("chargement du modèle local {model_id} ({})", path.display());
     let t0 = Instant::now();
     let engine = Arc::new(
-        LocalEngine::load(&path).map_err(|e| format!("Impossible de charger le modèle « {model_id} » : {e}"))?,
+        LocalEngine::load(&path)
+            .map_err(|e| format!("Impossible de charger le modèle « {model_id} » : {e}"))?,
     );
     log::info!("modèle chargé en {:?}", t0.elapsed());
-    *state.engine.lock() = Some(LoadedEngine { model_id: model_id.to_string(), engine: engine.clone() });
+    *state.engine.lock() = Some(LoadedEngine {
+        model_id: model_id.to_string(),
+        engine: engine.clone(),
+    });
     Ok(engine)
 }
 
@@ -726,7 +797,10 @@ mod tests {
 
     #[test]
     fn clean_text_normalizes_whitespace() {
-        assert_eq!(clean_text("  Bonjour   tout\n le monde.  "), "Bonjour tout le monde.");
+        assert_eq!(
+            clean_text("  Bonjour   tout\n le monde.  "),
+            "Bonjour tout le monde."
+        );
         assert_eq!(clean_text("\t \n"), "");
         assert_eq!(clean_text("Déjà propre"), "Déjà propre");
     }
@@ -741,10 +815,16 @@ mod tests {
 
     #[test]
     fn local_endpoint_detection() {
-        assert!(is_local_endpoint("http://localhost:8000/v1/audio/transcriptions"));
-        assert!(is_local_endpoint("http://127.0.0.1/v1/audio/transcriptions"));
+        assert!(is_local_endpoint(
+            "http://localhost:8000/v1/audio/transcriptions"
+        ));
+        assert!(is_local_endpoint(
+            "http://127.0.0.1/v1/audio/transcriptions"
+        ));
         assert!(is_local_endpoint("http://[::1]:9000/v1"));
-        assert!(!is_local_endpoint("https://api.openai.com/v1/audio/transcriptions"));
+        assert!(!is_local_endpoint(
+            "https://api.openai.com/v1/audio/transcriptions"
+        ));
         assert!(!is_local_endpoint("https://localhost.evil.fr/v1"));
     }
 }

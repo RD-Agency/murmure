@@ -66,7 +66,9 @@ pub fn finalize(raw: &str, opts: &Options) -> Finalized {
 
 /// Mots : jetons qui contiennent au moins une lettre ou un chiffre.
 pub fn count_words(text: &str) -> usize {
-    text.split_whitespace().filter(|t| t.chars().any(char::is_alphanumeric)).count()
+    text.split_whitespace()
+        .filter(|t| t.chars().any(char::is_alphanumeric))
+        .count()
 }
 
 /// Retire le point final et la majuscule de tête ajoutés par Whisper.
@@ -92,7 +94,9 @@ fn relax_short(text: &str, vocabulary: &str) -> String {
 fn should_lowercase(word: &str, vocabulary: &str) -> bool {
     let core = word.trim_matches(|c: char| !c.is_alphanumeric());
     let mut letters = core.chars().filter(|c| c.is_alphabetic());
-    let Some(first) = letters.next() else { return false };
+    let Some(first) = letters.next() else {
+        return false;
+    };
     if !first.is_uppercase() || !core.starts_with(first) {
         return false;
     }
@@ -101,7 +105,9 @@ fn should_lowercase(word: &str, vocabulary: &str) -> bool {
         return false;
     }
     let in_vocabulary = vocabulary
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '.' | ':' | '!' | '?' | '(' | ')' | '"'))
+        .split(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | '.' | ':' | '!' | '?' | '(' | ')' | '"')
+        })
         .any(|v| v == core);
     !in_vocabulary
 }
@@ -116,15 +122,24 @@ pub fn strip_submit_word(text: &str, words: &[String]) -> Option<String> {
         end -= 1;
     }
     for phrase in words {
-        let wanted: Vec<String> = phrase.split_whitespace().map(normalize).filter(|w| !w.is_empty()).collect();
+        let wanted: Vec<String> = phrase
+            .split_whitespace()
+            .map(normalize)
+            .filter(|w| !w.is_empty())
+            .collect();
         if wanted.is_empty() || wanted.len() > end {
             continue;
         }
         let start = end - wanted.len();
-        let matches = tokens[start..end].iter().zip(&wanted).all(|(tok, want)| close_enough(&normalize(tok), want));
+        let matches = tokens[start..end]
+            .iter()
+            .zip(&wanted)
+            .all(|(tok, want)| close_enough(&normalize(tok), want));
         if matches {
             let rest = tokens[..start].join(" ");
-            let rest = rest.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '–' | '—'));
+            let rest = rest.trim_end_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '–' | '—')
+            });
             return Some(rest.to_string());
         }
     }
@@ -134,7 +149,11 @@ pub fn strip_submit_word(text: &str, words: &[String]) -> Option<String> {
 /// Minuscules, sans accents ni ponctuation autour (« Terminé ! » → « termine »).
 fn normalize(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
-    for c in word.trim_matches(|c: char| !c.is_alphanumeric()).chars().flat_map(char::to_lowercase) {
+    for c in word
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .flat_map(char::to_lowercase)
+    {
         match c {
             'à' | 'â' | 'ä' | 'á' | 'ã' => out.push('a'),
             'ç' => out.push('c'),
@@ -187,7 +206,13 @@ mod tests {
     }
 
     fn opts(words: &[String]) -> Options<'_> {
-        Options { spoken_punctuation: true, short_text_plain: true, submit_words: words, vocabulary: "", punctuation: None }
+        Options {
+            spoken_punctuation: true,
+            short_text_plain: true,
+            submit_words: words,
+            vocabulary: "",
+            punctuation: None,
+        }
     }
 
     fn run(raw: &str) -> Finalized {
@@ -198,7 +223,10 @@ mod tests {
     fn textes_courts_sans_point_ni_majuscule() {
         assert_eq!(run(" Oui. ").text, "oui");
         assert_eq!(run("Merci beaucoup.").text, "merci beaucoup");
-        assert_eq!(run("Rendez-vous demain matin.").text, "rendez-vous demain matin");
+        assert_eq!(
+            run("Rendez-vous demain matin.").text,
+            "rendez-vous demain matin"
+        );
         assert_eq!(run("D'accord.").text, "d'accord");
     }
 
@@ -217,7 +245,10 @@ mod tests {
         assert_eq!(run("iPhone.").text, "iPhone");
         assert_eq!(run("McDonald.").text, "McDonald");
         assert_eq!(run("A.").text, "A");
-        let o = Options { vocabulary: "Kubernetes, Mme Lefèvre.", ..opts(&[]) };
+        let o = Options {
+            vocabulary: "Kubernetes, Mme Lefèvre.",
+            ..opts(&[])
+        };
         assert_eq!(finalize("Kubernetes.", &o).text, "Kubernetes");
         assert_eq!(finalize("Lefèvre.", &o).text, "Lefèvre");
         assert_eq!(finalize("Bonjour.", &o).text, "bonjour");
@@ -227,7 +258,10 @@ mod tests {
     fn textes_longs_intacts() {
         let t = "Je vous rappelle demain matin.";
         assert_eq!(run(t).text, t);
-        let off = Options { short_text_plain: false, ..opts(&[]) };
+        let off = Options {
+            short_text_plain: false,
+            ..opts(&[])
+        };
         assert_eq!(finalize("Oui.", &off).text, "Oui.");
     }
 
@@ -242,15 +276,32 @@ mod tests {
     fn mot_de_validation_en_fin() {
         let w = words();
         let r = finalize("Je vous rappelle demain matin. Envoyer.", &opts(&w));
-        assert_eq!(r, Finalized { text: "Je vous rappelle demain matin.".into(), submit: true });
+        assert_eq!(
+            r,
+            Finalized {
+                text: "Je vous rappelle demain matin.".into(),
+                submit: true
+            }
+        );
         let r = finalize("Je vous rappelle demain matin, terminé !", &opts(&w));
-        assert_eq!(r, Finalized { text: "Je vous rappelle demain matin".into(), submit: true });
+        assert_eq!(
+            r,
+            Finalized {
+                text: "Je vous rappelle demain matin".into(),
+                submit: true
+            }
+        );
     }
 
     #[test]
     fn mot_de_validation_tolerant() {
         let w = words();
-        for raw in ["C'est noté, Terminé.", "C'est noté. terminer", "C'est noté. TERMINE .", "C'est noté. Envoyez."] {
+        for raw in [
+            "C'est noté, Terminé.",
+            "C'est noté. terminer",
+            "C'est noté. TERMINE .",
+            "C'est noté. Envoyez.",
+        ] {
             let r = finalize(raw, &opts(&w));
             assert!(r.submit, "{raw}");
             // Deux mots restants : règle des textes courts.
@@ -258,7 +309,10 @@ mod tests {
         }
         // Expression de plusieurs mots.
         let multi = vec!["c'est tout".to_string()];
-        assert_eq!(strip_submit_word("Bonne journée. C'est tout.", &multi).as_deref(), Some("Bonne journée."));
+        assert_eq!(
+            strip_submit_word("Bonne journée. C'est tout.", &multi).as_deref(),
+            Some("Bonne journée.")
+        );
     }
 
     #[test]
@@ -279,13 +333,25 @@ mod tests {
     #[test]
     fn mot_de_validation_seul() {
         let r = finalize("Envoyer.", &opts(&words()));
-        assert_eq!(r, Finalized { text: String::new(), submit: true });
+        assert_eq!(
+            r,
+            Finalized {
+                text: String::new(),
+                submit: true
+            }
+        );
     }
 
     #[test]
     fn mot_de_validation_et_ponctuation_dictee() {
         let r = finalize("Je vous rappelle demain point. Envoyer.", &opts(&words()));
-        assert_eq!(r, Finalized { text: "Je vous rappelle demain.".into(), submit: true });
+        assert_eq!(
+            r,
+            Finalized {
+                text: "Je vous rappelle demain.".into(),
+                submit: true
+            }
+        );
     }
 
     #[test]

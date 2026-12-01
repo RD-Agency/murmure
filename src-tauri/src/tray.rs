@@ -3,9 +3,9 @@
 
 use crate::pipeline::{self, Command};
 use crate::state::Phase;
+use parking_lot::Mutex;
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 const TRAY_ID: &str = "main";
@@ -33,12 +33,32 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Démarrer la dictée", true, None::<&str>)?;
     let dictaphone = MenuItem::with_id(app, "dictaphone", "Dictaphone…", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Ouvrir Murmure", true, None::<&str>)?;
-    let copy_last = MenuItem::with_id(app, "copy_last", "Copier la dernière dictée", true, None::<&str>)?;
+    let copy_last = MenuItem::with_id(
+        app,
+        "copy_last",
+        "Copier la dernière dictée",
+        true,
+        None::<&str>,
+    )?;
     let history = MenuItem::with_id(app, "history", "Historique", true, None::<&str>)?;
+    let language = MenuItem::with_id(app, "language", "Langue et vocabulaire", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Réglages", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quitter Murmure", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &dictaphone, &copy_last, &open, &history, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &toggle,
+            &dictaphone,
+            &copy_last,
+            &open,
+            &history,
+            &language,
+            &settings,
+            &sep,
+            &quit,
+        ],
+    )?;
 
     let mut builder = tauri::tray::TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
@@ -54,11 +74,14 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             }
             "copy_last" => match crate::inject::copy_last() {
                 Ok(true) => log::info!("dernière dictée copiée dans le presse-papiers"),
-                Ok(false) => log::info!("copier la dernière dictée : aucune dictée depuis le lancement"),
+                Ok(false) => {
+                    log::info!("copier la dernière dictée : aucune dictée depuis le lancement")
+                }
                 Err(e) => log::warn!("copier la dernière dictée : {e}"),
             },
             "open" => show_main(app, None),
             "history" => show_main(app, Some("history")),
+            "language" => show_main(app, Some("language")),
             "settings" => show_main(app, Some("settings")),
             "quit" => app.exit(0),
             UPDATE_ID => {
@@ -78,7 +101,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(img.clone());
     }
     builder.build(app)?;
-    app.manage(TrayHandles { toggle, menu, update: Mutex::new(None) });
+    app.manage(TrayHandles {
+        toggle,
+        menu,
+        update: Mutex::new(None),
+    });
     Ok(())
 }
 
@@ -114,18 +141,21 @@ fn update_label(version: &str) -> String {
 
 /// Ajoute (ou met à jour) l'entrée « Installer la mise à jour x.y.z » en tête du menu.
 pub fn show_update(app: &AppHandle, version: &str) {
-    let Some(h) = app.try_state::<TrayHandles>() else { return };
+    let Some(h) = app.try_state::<TrayHandles>() else {
+        return;
+    };
     let mut slot = h.update.lock();
     if let Some(item) = slot.as_ref() {
         let _ = item.set_text(update_label(version));
         return;
     }
-    let inserted = MenuItem::with_id(app, UPDATE_ID, update_label(version), true, None::<&str>).and_then(|item| {
-        let sep = PredefinedMenuItem::separator(app)?;
-        h.menu.insert(&item, 0)?;
-        h.menu.insert(&sep, 1)?;
-        Ok(item)
-    });
+    let inserted = MenuItem::with_id(app, UPDATE_ID, update_label(version), true, None::<&str>)
+        .and_then(|item| {
+            let sep = PredefinedMenuItem::separator(app)?;
+            h.menu.insert(&item, 0)?;
+            h.menu.insert(&sep, 1)?;
+            Ok(item)
+        });
     match inserted {
         Ok(item) => *slot = Some(item),
         Err(e) => log::warn!("tray : entrée de mise à jour : {e}"),

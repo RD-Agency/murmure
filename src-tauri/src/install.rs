@@ -71,14 +71,17 @@ pub fn auto_install_target(
 /// Vrai si un enregistrement de réglages doit déclencher l'auto-installation :
 /// passage au moteur local, ou changement de modèle local.
 pub fn settings_trigger(old: &Settings, new: &Settings) -> bool {
-    new.engine == EngineKind::Local && (old.engine != EngineKind::Local || old.local_model != new.local_model)
+    new.engine == EngineKind::Local
+        && (old.engine != EngineKind::Local || old.local_model != new.local_model)
 }
 
 /// Message de la pastille quand on dicte sans modèle prêt.
 /// `in_progress` : pourcentage du téléchargement en cours, s'il y en a un.
 pub fn dictation_message(in_progress: Option<u8>) -> String {
     match in_progress {
-        Some(pct) => format!("Installation du modèle en cours ({pct} %) — réessayez dans un instant"),
+        Some(pct) => {
+            format!("Installation du modèle en cours ({pct} %) — réessayez dans un instant")
+        }
         None => INSTALL_STARTED_MSG.to_string(),
     }
 }
@@ -91,7 +94,10 @@ pub fn parse_install_arg(args: &[String]) -> Option<Option<String>> {
         if a == INSTALL_ARG {
             return Some(it.next().filter(|v| !v.starts_with('-')).cloned());
         }
-        if let Some(v) = a.strip_prefix(INSTALL_ARG).and_then(|r| r.strip_prefix('=')) {
+        if let Some(v) = a
+            .strip_prefix(INSTALL_ARG)
+            .and_then(|r| r.strip_prefix('='))
+        {
             return Some(Some(v.to_string()).filter(|v| !v.is_empty()));
         }
     }
@@ -100,7 +106,9 @@ pub fn parse_install_arg(args: &[String]) -> Option<Option<String>> {
 
 /// Dossier de données imposé par [`DATA_DIR_ENV`], s'il est défini et non vide.
 pub fn data_dir_override() -> Option<PathBuf> {
-    std::env::var_os(DATA_DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from)
+    std::env::var_os(DATA_DIR_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 // ─────────────────────────── Dans l'application ───────────────────────────
@@ -112,7 +120,10 @@ pub fn start(app: &AppHandle, id: &str, origin: Origin) -> Result<bool, String> 
         return Err(format!("Modèle inconnu : {id}"));
     }
     let state = app.state::<AppState>();
-    let handle = match state.downloads.begin(id, models::expected_size(id).unwrap_or(0)) {
+    let handle = match state
+        .downloads
+        .begin(id, models::expected_size(id).unwrap_or(0))
+    {
         Begin::Joined(_) => {
             log::info!("modèle {id} : téléchargement déjà en cours, on le rejoint ({origin:?})");
             return Ok(true);
@@ -141,7 +152,13 @@ async fn run_download(app: AppHandle, id: String, handle: DownloadHandle, data_d
             *last = Some(Instant::now());
             let _ = progress_app.emit(
                 "model-download-progress",
-                DownloadProgress { id: progress_id.clone(), downloaded, total, done: false, error: None },
+                DownloadProgress {
+                    id: progress_id.clone(),
+                    downloaded,
+                    total,
+                    done: false,
+                    error: None,
+                },
             );
         }
     };
@@ -170,7 +187,13 @@ async fn run_download(app: AppHandle, id: String, handle: DownloadHandle, data_d
     }
     let _ = app.emit(
         "model-download-progress",
-        DownloadProgress { id: id.clone(), downloaded, total, done: true, error: error.clone() },
+        DownloadProgress {
+            id: id.clone(),
+            downloaded,
+            total,
+            done: true,
+            error: error.clone(),
+        },
     );
     if result.is_ok() {
         adopt_if_missing(&app, &id);
@@ -205,9 +228,14 @@ fn adopt_if_missing(app: &AppHandle, id: &str) {
 pub fn ensure_installed(app: &AppHandle) -> Option<&'static str> {
     let state = app.state::<AppState>();
     let s = state.settings();
-    let id = auto_install_target(s.engine, &s.local_model, |id| models::model_path(&state.data_dir, id).is_some())?;
+    let id = auto_install_target(s.engine, &s.local_model, |id| {
+        models::model_path(&state.data_dir, id).is_some()
+    })?;
     if !models::is_known(&s.local_model) {
-        log::warn!("modèle « {} » inconnu : installation du modèle recommandé {id}", s.local_model);
+        log::warn!(
+            "modèle « {} » inconnu : installation du modèle recommandé {id}",
+            s.local_model
+        );
     }
     match start(app, id, Origin::Auto) {
         Ok(_) => Some(id),
@@ -228,7 +256,9 @@ pub fn on_dictation_without_model(app: &AppHandle, settings: &Settings) -> Resul
     }
     match start(app, id, Origin::Auto)? {
         // Course : lancé entre-temps par un autre chemin.
-        true => Ok(dictation_message(state.downloads.get(id).map(|h| h.percent()))),
+        true => Ok(dictation_message(
+            state.downloads.get(id).map(|h| h.percent()),
+        )),
         false => Ok(dictation_message(None)),
     }
 }
@@ -243,7 +273,9 @@ pub fn cli(args: &[String]) -> Option<i32> {
 }
 
 fn run_cli(requested: Option<String>) -> i32 {
-    let Some(data_dir) = data_dir_override().or_else(|| dirs::data_dir().map(|d| d.join(IDENTIFIER))) else {
+    let Some(data_dir) =
+        data_dir_override().or_else(|| dirs::data_dir().map(|d| d.join(IDENTIFIER)))
+    else {
         eprintln!("Dossier de données introuvable : définissez {DATA_DIR_ENV}.");
         return 1;
     };
@@ -251,7 +283,10 @@ fn run_cli(requested: Option<String>) -> i32 {
         Some(id) if models::is_known(&id) => id,
         Some(id) => {
             eprintln!("Modèle inconnu : {id}");
-            eprintln!("Modèles disponibles : {}", models::ids().collect::<Vec<_>>().join(", "));
+            eprintln!(
+                "Modèles disponibles : {}",
+                models::ids().collect::<Vec<_>>().join(", ")
+            );
             return 2;
         }
         None => {
@@ -269,7 +304,10 @@ fn run_cli(requested: Option<String>) -> i32 {
         println!("Déjà installé : {}", p.display());
         return 0;
     }
-    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("Impossible de démarrer le runtime : {e}");
@@ -312,12 +350,17 @@ struct ConsoleProgress {
 
 impl ConsoleProgress {
     fn new(tty: bool) -> Self {
-        Self { tty, last_step: Mutex::new(None) }
+        Self {
+            tty,
+            last_step: Mutex::new(None),
+        }
     }
 
     fn update(&self, downloaded: u64, total: u64) {
         let mb = |b: u64| b / 1_048_576;
-        let pct = (downloaded.min(total) * 100).checked_div(total).unwrap_or(0);
+        let pct = (downloaded.min(total) * 100)
+            .checked_div(total)
+            .unwrap_or(0);
         let line = format!("{pct:>3} % · {} / {} Mo", mb(downloaded), mb(total));
         let mut out = std::io::stdout().lock();
         if self.tty {
@@ -346,26 +389,60 @@ mod tests {
     fn decision_de_telechargement() {
         let none = |_: &str| false;
         let all = |_: &str| true;
-        assert_eq!(auto_install_target(EngineKind::Remote, "small-q5_1", none), None);
-        assert_eq!(auto_install_target(EngineKind::Local, "small-q5_1", all), None);
-        assert_eq!(auto_install_target(EngineKind::Local, "small-q5_1", none), Some("small-q5_1"));
-        // Id inconnu : le recommandé, sauf s'il est déjà là.
-        assert_eq!(auto_install_target(EngineKind::Local, "n-importe", none), Some(models::RECOMMENDED_ID));
         assert_eq!(
-            auto_install_target(EngineKind::Local, "n-importe", |id| id == models::RECOMMENDED_ID),
+            auto_install_target(EngineKind::Remote, "small-q5_1", none),
+            None
+        );
+        assert_eq!(
+            auto_install_target(EngineKind::Local, "small-q5_1", all),
+            None
+        );
+        assert_eq!(
+            auto_install_target(EngineKind::Local, "small-q5_1", none),
+            Some("small-q5_1")
+        );
+        // Id inconnu : le recommandé, sauf s'il est déjà là.
+        assert_eq!(
+            auto_install_target(EngineKind::Local, "n-importe", none),
+            Some(models::RECOMMENDED_ID)
+        );
+        assert_eq!(
+            auto_install_target(EngineKind::Local, "n-importe", |id| id
+                == models::RECOMMENDED_ID),
             None
         );
     }
 
     #[test]
     fn declenchement_par_les_reglages() {
-        let base = Settings { engine: EngineKind::Remote, ..Settings::default() };
-        let local = Settings { engine: EngineKind::Local, ..base.clone() };
+        let base = Settings {
+            engine: EngineKind::Remote,
+            ..Settings::default()
+        };
+        let local = Settings {
+            engine: EngineKind::Local,
+            ..base.clone()
+        };
         assert!(settings_trigger(&base, &local), "passage au moteur local");
         assert!(!settings_trigger(&local, &base), "passage au distant");
-        assert!(!settings_trigger(&local, &Settings { sounds: !local.sounds, ..local.clone() }), "autre réglage");
-        let other_model = Settings { local_model: "small-q5_1".into(), ..local.clone() };
-        assert!(settings_trigger(&local, &other_model), "changement de modèle");
+        assert!(
+            !settings_trigger(
+                &local,
+                &Settings {
+                    sounds: !local.sounds,
+                    ..local.clone()
+                }
+            ),
+            "autre réglage"
+        );
+        let other_model = Settings {
+            local_model: "small-q5_1".into(),
+            ..local.clone()
+        };
+        assert!(
+            settings_trigger(&local, &other_model),
+            "changement de modèle"
+        );
     }
 
     #[test]
@@ -381,24 +458,34 @@ mod tests {
     fn option_install_model() {
         assert_eq!(parse_install_arg(&args(&["murmure"])), None);
         assert_eq!(parse_install_arg(&args(&["murmure", "--toggle"])), None);
-        assert_eq!(parse_install_arg(&args(&["murmure", "--install-model"])), Some(None));
+        assert_eq!(
+            parse_install_arg(&args(&["murmure", "--install-model"])),
+            Some(None)
+        );
         assert_eq!(
             parse_install_arg(&args(&["murmure", "--install-model", "small-q5_1"])),
             Some(Some("small-q5_1".into()))
         );
-        assert_eq!(parse_install_arg(&args(&["murmure", "--install-model", "--hidden"])), Some(None));
+        assert_eq!(
+            parse_install_arg(&args(&["murmure", "--install-model", "--hidden"])),
+            Some(None)
+        );
         assert_eq!(
             parse_install_arg(&args(&["murmure", "--install-model=small-q5_1"])),
             Some(Some("small-q5_1".into()))
         );
-        assert_eq!(parse_install_arg(&args(&["murmure", "--install-model="])), Some(None));
+        assert_eq!(
+            parse_install_arg(&args(&["murmure", "--install-model="])),
+            Some(None)
+        );
         // argv[0] n'est jamais interprété.
         assert_eq!(parse_install_arg(&args(&["--install-model"])), None);
     }
 
     #[test]
     fn identifiant_synchronise_avec_tauri_conf() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(conf["identifier"], IDENTIFIER);
     }
 }
